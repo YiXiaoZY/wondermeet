@@ -1,0 +1,28 @@
+fsm_mqtt_bridge:
+  device_number: "HT-001"
+  schema: "wondermeet.hightorque.v1"
+  brand: "hightorque"
+  model: "Mini Hi"
+
+  mqtt_host: "192.168.1.128"
+  mqtt_port: 1883
+  topic_prefix: "wondermeet/robot"
+
+  fsm_topic: "/fsm_state"
+  battery_level_topic: "/battery_level"
+  battery_current_topic: "/battery_current"
+  battery_voltage_topic: "/battery_voltage"
+  battery_temperature_topic: "/battery_temperature"
+  bms_error_topic: "/bms_error"
+  error_joint_states_topic: "/error_joint_states"
+  diagnostics_topic: "/diagnostics"
+
+  publish_period: 1.0
+  fsm_timeout: 3.0
+  min_publish_interval: 0.2
+
+  # 上报给平台的自身 IP；
+  source_ip: "192.168.1.119"
+
+  # 留空时读取 ~/.config/wondermeet/bridge_token
+  token_file: ""

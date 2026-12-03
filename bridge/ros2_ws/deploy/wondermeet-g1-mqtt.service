@@ -1,0 +1,30 @@
+[Unit]
+# WonderMeet G1 发布器（开机自启版）
+# 安装：sudo cp wondermeet-g1-mqtt.service /etc/systemd/system/
+#       sudo systemctl daemon-reload
+#       sudo systemctl enable --now wondermeet-g1-mqtt.service
+Description=WonderMeet G1 MQTT telemetry publisher
+# 等 dexfull（提供 /lowstate、/lf/bmsstate 等话题）和网络就绪再起
+Wants=network-online.target dexfull.service
+After=network-online.target dexfull.service
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=unitree
+Group=unitree
+WorkingDirectory=/home/unitree/wondermeet_mqtt_ws
+Environment=HOME=/home/unitree
+Environment=USER=unitree
+Environment=LANG=C.UTF-8
+Environment=PYTHONUNBUFFERED=1
+Environment=UNITREE_ROS_SETUP=/home/unitree/unitree_ros2/setup.sh
+# start.sh 自带 flock 单实例锁，并会 source 宇树 ROS2 环境与本工作空间
+ExecStart=/home/unitree/wondermeet_mqtt_ws/start.sh
+# 崩溃自动重拉；正常退出（比如收到 SIGTERM）也重拉，保证开机即在线
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

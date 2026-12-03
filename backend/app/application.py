@@ -1,0 +1,80 @@
+from functools import partial
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from .brands.routes import router as brand_router
+from .cameras import CameraStore, camera_router
+from .config import Settings
+from .control.routes import control_router
+from .control.service import ControlService
+from .database import Database
+from .demo import DemoService, demo_router
+from .lifecycle import application_lifespan, create_subscriber
+from .robots.routes import robot_router
+from .robots.store import RobotNotFound, RobotStore
+from .robots.views import robot_view
+from .telemetry.credentials import BridgeCredentials
+from .telemetry.legacy_http import LegacyPoller
+from .telemetry.mqtt import MQTTIngest
+from .telemetry.routes import telemetry_router
+from .web import VERSION, Frontend, health_router
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    http_transport: httpx.AsyncBaseTransport | None = None,
+    subscriber_factory=create_subscriber,
+    control_publisher=None,
+) -> FastAPI:
+    settings = settings if settings is not None else Settings.from_env()
+    database = Database(settings.data_dir)
+    robots = RobotStore(database)
+    cameras = CameraStore(database)
+    credentials = BridgeCredentials(database, dict(settings.bridge_env))
+    demo = DemoService(robots)
+    poller = LegacyPoller(robots, settings.mqtt_enabled, http_transport)
+    ingest = MQTTIngest(robots, credentials, settings.mqtt_prefix)
+    frontend = Frontend(settings.frontend_dir)
+    view = partial(
+        robot_view, mqtt_enabled=settings.mqtt_enabled, control_enabled=settings.control_enabled
+    )
+    control = ControlService(robots, credentials, settings, view, publisher=control_publisher)
+
+    def initialize():
+        database.prepare()
+        robots.initialize()
+        cameras.initialize()
+        credentials.initialize()
+
+    lifespan = application_lifespan(
+        settings, initialize=initialize, ingest=ingest, subscriber_factory=subscriber_factory,
+        demo=demo, poller=poller, control=control,
+    )
+    app = FastAPI(
+        title='WonderMeet 本地工作台 API', version=VERSION, lifespan=lifespan
+    )
+    app.state.mqtt_ingest = ingest
+    app.state.control = control
+    if settings.allowed_origins:
+        app.add_middleware(
+            CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'],
+            allow_headers=['Content-Type', 'X-Bridge-Token'],
+        )
+
+    @app.exception_handler(RobotNotFound)
+    async def robot_not_found(_request: Request, _exc: RobotNotFound):
+        return JSONResponse(status_code=404, content={'detail': '设备不存在'})
+
+    app.include_router(health_router(frontend))
+    app.include_router(brand_router)
+    app.include_router(robot_router(robots, view, poller.refresh, demo.update))
+    app.include_router(control_router(control))
+    app.include_router(telemetry_router(robots, credentials, view))
+    app.include_router(demo_router(demo))
+    app.include_router(camera_router(cameras))
+    frontend.install(app)
+    return app
