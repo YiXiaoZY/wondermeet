@@ -1,0 +1,6 @@
+{
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda",
+    "python.terminal.useEnvFile": true,
+    "cmake.sourceDirectory": "C:/Users/23660/Desktop/wondermeet/bridge/ros1_ws/src"
+}

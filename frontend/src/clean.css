@@ -1,0 +1,53 @@
+.page-heading { margin-bottom: 24px; }
+.page-heading h1 { margin-top: 0; }
+.stats-grid { margin-top: 0; margin-bottom: 30px; }
+.brand-grid { gap: 18px; }
+.brand-visual { height: 212px; background: linear-gradient(145deg, #f8fafb, var(--brand-bg)); }
+.brand-visual > .brand-word { display: none; }
+.brand-word { left: 18px; top: 17px; font-size: 10px; letter-spacing: 1.2px; color: #778991; z-index: 2; }
+.brand-photo { position: absolute; display: block; width: 100%; height: 100%; inset: 0; object-fit: cover; transition: transform .3s ease; }
+.brand-card:hover .brand-photo { transform: scale(1.035); }
+.brand-photo-placeholder { position: absolute; inset: 0; margin: auto; color: #97a5ad; }
+.brand-body { padding: 19px 17px 15px; }
+.brand-title h3 { font-size: 16px; font-weight: 600; }
+.brand-title svg { width: 17px; color: #95a5ad; }
+.brand-footer { margin-top: 17px; padding-top: 13px; font-size: 11px; }
+.brand-footer .footer-separator { margin: 0 6px; }
+.brand-footer .small-dot { width: 5px; height: 5px; }
+.stat-label { font-size: 12px; }
+.stat-note { font-size: 10px; }
+.profile-layout { grid-template-columns: minmax(0, 1fr); max-width: 660px; margin: 28px auto 0; }
+.profile-menu > button { min-height: 76px; }
+.demo-summary { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 18px; color: #8a99a2; font-size: 11px; }
+.demo-summary button { background: none; border: 0; color: #69847b; text-decoration: underline; }
+.demo-settings, .diagnostic-details { font-size: 12px; color: #83919a; }
+.demo-settings summary, .diagnostic-details summary { cursor: pointer; padding: 9px 0; }
+.demo-settings > div { display: flex; align-items: center; gap: 18px; padding-top: 8px; }
+.diagnostic-details p { line-height: 1.8; padding: 5px 0; }
+.login-story-copy { position: relative; }
+.login-story-copy h1 { position: relative; z-index: 1; }
+.login-robot-photo { display: block; height: 360px; max-width: 100%; object-fit: contain; margin: 25px auto 0; border-radius: 26px; box-shadow: 0 18px 44px rgba(52, 95, 80, .12); }
+@media (min-width: 1001px) { .brand-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (min-width: 801px) and (max-width: 1100px) { .brand-visual { height: 220px; } .brand-body { padding: 16px 13px; } .brand-title h3 { font-size: 15px; } }
+@media (min-width: 541px) and (max-width: 800px) { .brand-visual { height: 260px; } }
+@media (max-width: 540px) {
+  .main-content { padding-top: 24px; }
+  .stats-grid { margin-top: 0; margin-bottom: 28px; }
+  .stat-label { font-size: 11px; }
+  .stat-card strong small { font-size: 10px; }
+  .brand-grid { gap: 13px; }
+  .brand-visual { height: 184px; }
+  .brand-word { font-size: 8px; left: 12px; top: 12px; }
+  .brand-body { padding: 14px 12px 13px; }
+  .brand-title h3 { font-size: 14px; }
+  .brand-title svg { width: 14px; }
+  .brand-footer { font-size: 10px; margin-top: 12px; padding-top: 11px; }
+  .brand-footer .footer-separator { margin: 0 4px; }
+  .search-box input { font-size: 11px; }
+  .profile-layout { margin-top: 22px; }
+  .profile-menu > button > span:nth-child(2) { font-size: 14px; }
+  .profile-stat > span { font-size: 12px; }
+  .logout-button { font-size: 13px; }
+  .empty-state p { font-size: 12px; }
+  .demo-summary { justify-content: center; }
+}

@@ -1,0 +1,168 @@
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .capabilities import MOVE_DIRECTIONS, ROBOT_STATES
+
+
+Direction = Literal['forward', 'backward', 'left', 'right', 'turn_left', 'turn_right']
+RobotState = Literal['stand', 'unlock', 'lock', 'crouch']
+
+
+class TakeoverRequest(BaseModel):
+    operator: str | None = Field(default=None, max_length=32)
+
+    @field_validator('operator', mode='before')
+    @classmethod
+    def trim_operator(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+        return value or None
+
+
+class SessionRequest(BaseModel):
+    session_id: str = Field(min_length=8, max_length=64)
+
+
+class StopRequest(BaseModel):
+    session_id: str | None = Field(default=None, min_length=8, max_length=64)
+
+
+class CommandRequest(BaseModel):
+    """A single command. Movement is always sent at the robot's default speed."""
+
+    session_id: str = Field(min_length=8, max_length=64)
+    action: Literal['move', 'stop', 'state', 'action']
+    direction: Direction | None = None
+    state: RobotState | None = None
+    action_id: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_-]{0,31}$')
+    speed: Literal['default'] = 'default'
+
+    @model_validator(mode='after')
+    def require_payload(self):
+        if self.action == 'move' and self.direction is None:
+            raise ValueError('移动指令需要方向')
+        if self.action == 'state' and self.state is None:
+            raise ValueError('状态指令需要目标状态')
+        if self.action == 'action':
+            if self.action_id is None:
+                raise ValueError('动作指令需要 action_id')
+            if self.direction is not None or self.state is not None:
+                raise ValueError('动作指令不接受方向或状态')
+        elif self.action_id is not None:
+            raise ValueError('只有动作指令可以带 action_id')
+        if self.action == 'stop' and (self.direction is not None or self.state is not None):
+            raise ValueError('停止指令不接受方向或状态')
+        if self.action == 'move' and self.state is not None:
+            raise ValueError('移动指令不接受状态')
+        if self.action == 'state' and self.direction is not None:
+            raise ValueError('状态指令不接受方向')
+        return self
+
+
+class ControlAction(BaseModel):
+    id: str
+    label: str
+
+
+class GroupStateCommand(BaseModel):
+    type: Literal['state']
+    state: RobotState
+
+
+class GroupActionCommand(BaseModel):
+    type: Literal['action']
+    action_id: str = Field(pattern=r'^[a-z][a-z0-9_-]{0,31}$')
+
+
+GroupCommand = Annotated[
+    Union[GroupStateCommand, GroupActionCommand],
+    Field(discriminator='type'),
+]
+
+
+class GroupCommandRequest(BaseModel):
+    """One command applied to a selected set of same-model robots."""
+
+    brand: str = Field(min_length=1, max_length=40)
+    model: str = Field(min_length=1, max_length=40)
+    robot_ids: list[str] = Field(min_length=1, max_length=32)
+    operator: str | None = Field(default=None, max_length=32)
+    command: GroupCommand
+
+    @field_validator('brand', 'model')
+    @classmethod
+    def trim_text(cls, value: str):
+        value = value.strip()
+        if not value:
+            raise ValueError('不能为空')
+        return value
+
+    @field_validator('operator', mode='before')
+    @classmethod
+    def trim_operator(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+        return value or None
+
+    @field_validator('robot_ids')
+    @classmethod
+    def unique_robot_ids(cls, value: list[str]):
+        cleaned = [item.strip() for item in value if item.strip()]
+        if not cleaned:
+            raise ValueError('至少选择一台机器人')
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError('机器人不能重复选择')
+        return cleaned
+
+
+class GroupRobotStatus(BaseModel):
+    id: str
+    name: str
+    number: str
+    zone: str | None = None
+    model: str
+    online: bool
+    selectable: bool
+    reason: str | None = None
+
+
+class GroupModelStatus(BaseModel):
+    model: str
+    robots: list[GroupRobotStatus]
+
+
+class GroupControlStatus(BaseModel):
+    enabled: bool
+    brand: str
+    reason: str | None = None
+    states: list[str]
+    actions: list[ControlAction]
+    models: list[GroupModelStatus]
+
+
+class GroupAccepted(BaseModel):
+    robot_id: str
+    sequence: int
+
+
+class GroupRejected(BaseModel):
+    robot_id: str
+    reason: str
+    code: str | None = None
+
+
+class GroupCommandResult(BaseModel):
+    group_id: str
+    command: GroupCommand
+    accepted: list[GroupAccepted]
+    rejected: list[GroupRejected]
+
+
+__all__ = [
+    'CommandRequest', 'ControlAction', 'Direction', 'GroupAccepted', 'GroupActionCommand',
+    'GroupCommand', 'GroupCommandRequest', 'GroupCommandResult', 'GroupControlStatus',
+    'GroupModelStatus', 'GroupRejected', 'GroupRobotStatus', 'GroupStateCommand',
+    'MOVE_DIRECTIONS', 'ROBOT_STATES', 'RobotState', 'SessionRequest', 'StopRequest',
+    'TakeoverRequest',
+]

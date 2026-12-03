@@ -1,0 +1,26 @@
+[Unit]
+# WonderMeet Booster K1 发布器（开机自启版）
+# 安装：sudo cp wondermeet-booster-mqtt.service /etc/systemd/system/
+#       sudo systemctl daemon-reload
+#       sudo systemctl enable --now wondermeet-booster-mqtt.service
+Description=WonderMeet Booster K1 MQTT telemetry publisher
+Wants=network-online.target booster-daemon.service
+After=network-online.target booster-daemon.service
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=booster
+Group=booster
+WorkingDirectory=/home/booster/wondermeet_mqtt_ws
+Environment=HOME=/home/booster
+Environment=USER=booster
+Environment=LANG=C.UTF-8
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/booster/wondermeet_mqtt_ws/start_booster.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+.venv/
+.venv-win/
+**/node_modules/
+frontend/dist/
+backend/data/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+work/
+bridge/ros2_ws/build/
+bridge/ros2_ws/install/
+bridge/ros2_ws/log/
+bridge/ros2_ws/.deps/
+bridge/ros2_ws/.publisher.lock

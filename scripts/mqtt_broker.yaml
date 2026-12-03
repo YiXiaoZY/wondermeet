@@ -1,0 +1,15 @@
+# Local MQTT 3.1.1 broker for WonderMeet development on machines without Mosquitto.
+# Run:  .\.venv-win\Scripts\amqtt.exe -c scripts\mqtt_broker.yaml
+# Trusted LAN only: anonymous access, no TLS. Do not expose to the internet.
+listeners:
+  default:
+    type: tcp
+    bind: 0.0.0.0:1883
+    max_connections: 50
+sys_interval: 20
+auth:
+  allow_anonymous: true
+  plugins:
+    - auth_anonymous
+topic_check:
+  enabled: false
