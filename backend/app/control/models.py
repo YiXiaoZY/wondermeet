@@ -75,8 +75,17 @@ class GroupActionCommand(BaseModel):
     action_id: str = Field(pattern=r'^[a-z][a-z0-9_-]{0,31}$')
 
 
+class GroupMoveCommand(BaseModel):
+    type: Literal['move']
+    direction: Literal['turn_left', 'turn_right']
+
+
+class GroupStopCommand(BaseModel):
+    type: Literal['stop']
+
+
 GroupCommand = Annotated[
-    Union[GroupStateCommand, GroupActionCommand],
+    Union[GroupStateCommand, GroupActionCommand, GroupMoveCommand, GroupStopCommand],
     Field(discriminator='type'),
 ]
 
@@ -138,6 +147,7 @@ class GroupControlStatus(BaseModel):
     reason: str | None = None
     states: list[str]
     actions: list[ControlAction]
+    moves: list[str]
     models: list[GroupModelStatus]
 
 

@@ -1,5 +1,6 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
+import type {Component} from 'vue'
 import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api,apiBase} from '../api'
@@ -18,8 +19,13 @@ const activeDirection=ref<Direction|null>(null),remaining=ref(0)
 let expiresAt=0,moveTimer:ReturnType<typeof setInterval>|undefined,heartbeatTimer:ReturnType<typeof setInterval>|undefined,leaseTimer:ReturnType<typeof setInterval>|undefined
 let moveInFlight=false,stopQueued=false,stopInFlight=false,lastSentDirection:Direction|null=null
 
+const capabilities=computed(()=>status.value?.capabilities??null)
 const states=computed(()=>status.value?.capabilities?.states||[])
 const actions=computed(()=>status.value?.capabilities?.actions??[])
+// Actions are grouped by the robot mode they need: K1 can only get up while
+// damped/prepared, everything else expects walking mode.
+const prepareActions=computed(()=>actions.value.filter(item=>item.mode==='prepare'))
+const walkingActions=computed(()=>actions.value.filter(item=>item.mode!=='prepare'))
 const sendingAction=ref(false)
 function actionLabel(id:string){
   return actions.value.find(item=>item.id===id)?.label??id
@@ -38,11 +44,25 @@ const moveBusy=computed(()=>!session.value||!status.value?.enabled)
 
 const directionLabels:Record<Direction,string>={forward:'前进',backward:'后退',left:'左移',right:'右移',turn_left:'左转',turn_right:'右转'}
 const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下'}
+// 图标跟着状态走：后端决定有哪些状态和顺序，这里只负责画。
+const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown}
 const keyMap:Record<string,Direction>={w:'forward',s:'backward',a:'left',d:'right',q:'turn_left',e:'turn_right'}
 
 function operatorName(){return (localStorage.getItem('wm-user')||'本机操作员').trim().slice(0,32)}
 function errorText(value:unknown){return value instanceof Error?value.message:'控制指令发送失败'}
-function stateLabel(state:RobotState){return stateLabels[state]}
+// The backend owns the wording per brand (K1 calls the same three keys 准备 /
+// 行走模式 / 阻尼), so the fallback table only covers brands that omit it.
+function stateLabel(state:string){return capabilities.value?.state_labels?.[state]??stateLabels[state as RobotState]??state}
+// 遥控器按键提示由后端下发（K1：L2 + Start 准备 / R2 + A 行走 / L2 + Back 阻尼），
+// 没有提供就不显示，前端不写死任何品牌的按键。
+function stateKey(state:string){return capabilities.value?.state_keys?.[state]??''}
+const stateHint=computed(()=>{const labels=states.value.map(state=>stateLabel(state));return labels.length?labels.join(' / '):'该设备没有可用的状态按键'})
+const walkingLabel=computed(()=>states.value.includes('unlock')?stateLabel('unlock'):'')
+const moveHint=computed(()=>{
+  if(!session.value)return '接管后可操作'
+  if(activeDirection.value)return `正在执行：${directionLabels[activeDirection.value]}`
+  return walkingLabel.value?`按住 W/A/S/D 移动 · 移动前需先切到「${walkingLabel.value}」`:'按住 W/A/S/D 或点击方向键'
+})
 
 async function reloadStatus(){
   statusLoading.value=true
@@ -170,13 +190,14 @@ function releaseDirection(direction:Direction){
   else void requestStop()
 }
 
-async function sendState(state:RobotState){
+// 状态列表来自后端能力（string[]），这里不做品牌判断，原样下发。
+async function sendState(state:string){
   if(!session.value||sendingState.value||!status.value?.enabled)return
   sendingState.value=true;error.value=''
   stopMovement()
   try{
     await requestStop()
-    await sendCommand('state',{state})
+    await sendCommand('state',{state:state as RobotState})
     hint.value=`已发送：${stateLabel(state)}`
   }catch(e){failCommand(e)}
   finally{sendingState.value=false}
@@ -324,25 +345,22 @@ onUnmounted(()=>{
           <section class="control-card">
             <header><Move3d :size="20"/><div><h3>移动</h3><span>默认速度 · 松开即停</span></div></header>
             <div class="dpad">
-              <button class="pad up" :class="{'is-active':activeDirection==='forward'}" :disabled="moveBusy" aria-label="前进" @pointerdown.prevent="press('forward')" @pointerup="releaseDirection('forward')" @pointerleave="releaseDirection('forward')" @pointercancel="releaseDirection('forward')"><ArrowUp :size="24"/><span>W</span></button>
-              <button class="pad left" :class="{'is-active':activeDirection==='left'}" :disabled="moveBusy" aria-label="左移" @pointerdown.prevent="press('left')" @pointerup="releaseDirection('left')" @pointerleave="releaseDirection('left')" @pointercancel="releaseDirection('left')"><ArrowLeft :size="24"/><span>A</span></button>
-              <button class="pad down" :class="{'is-active':activeDirection==='backward'}" :disabled="moveBusy" aria-label="后退" @pointerdown.prevent="press('backward')" @pointerup="releaseDirection('backward')" @pointerleave="releaseDirection('backward')" @pointercancel="releaseDirection('backward')"><ArrowDown :size="24"/><span>S</span></button>
-              <button class="pad right" :class="{'is-active':activeDirection==='right'}" :disabled="moveBusy" aria-label="右移" @pointerdown.prevent="press('right')" @pointerup="releaseDirection('right')" @pointerleave="releaseDirection('right')" @pointercancel="releaseDirection('right')"><ArrowRight :size="24"/><span>D</span></button>
+              <button class="pad up" :class="{'is-active':activeDirection==='forward'}" :disabled="moveBusy" aria-label="前进" @pointerdown.prevent="press('forward')" @pointerup="releaseDirection('forward')" @pointerleave="releaseDirection('forward')" @pointercancel="releaseDirection('forward')"><ArrowUp :size="24"/><span>W 前进</span></button>
+              <button class="pad left" :class="{'is-active':activeDirection==='left'}" :disabled="moveBusy" aria-label="左移" @pointerdown.prevent="press('left')" @pointerup="releaseDirection('left')" @pointerleave="releaseDirection('left')" @pointercancel="releaseDirection('left')"><ArrowLeft :size="24"/><span>A 左移</span></button>
+              <button class="pad down" :class="{'is-active':activeDirection==='backward'}" :disabled="moveBusy" aria-label="后退" @pointerdown.prevent="press('backward')" @pointerup="releaseDirection('backward')" @pointerleave="releaseDirection('backward')" @pointercancel="releaseDirection('backward')"><ArrowDown :size="24"/><span>S 后退</span></button>
+              <button class="pad right" :class="{'is-active':activeDirection==='right'}" :disabled="moveBusy" aria-label="右移" @pointerdown.prevent="press('right')" @pointerup="releaseDirection('right')" @pointerleave="releaseDirection('right')" @pointercancel="releaseDirection('right')"><ArrowRight :size="24"/><span>D 右移</span></button>
             </div>
             <div class="rotate-row">
               <button class="rotate-button" :class="{'is-active':activeDirection==='turn_left'}" :disabled="moveBusy" @pointerdown.prevent="press('turn_left')" @pointerup="releaseDirection('turn_left')" @pointerleave="releaseDirection('turn_left')" @pointercancel="releaseDirection('turn_left')"><RotateCcw :size="20"/><span>Q 左转</span></button>
               <button class="rotate-button" :class="{'is-active':activeDirection==='turn_right'}" :disabled="moveBusy" @pointerdown.prevent="press('turn_right')" @pointerup="releaseDirection('turn_right')" @pointerleave="releaseDirection('turn_right')" @pointercancel="releaseDirection('turn_right')"><RotateCw :size="20"/><span>E 右转</span></button>
             </div>
-            <p class="movement-note"><Keyboard :size="15"/>{{session?(activeDirection?`正在执行：${directionLabels[activeDirection]}`:'按住 W/A/S/D 或点击方向键'):'接管后可操作'}}</p>
+            <p class="movement-note"><Keyboard :size="15"/>{{moveHint}}</p>
           </section>
 
           <section class="control-card">
-            <header><ShieldCheck :size="20"/><div><h3>状态与安全</h3><span>高擎 FSM 状态</span></div></header>
+            <header><ShieldCheck :size="20"/><div><h3>状态与安全</h3><span>{{stateHint}}</span></div></header>
             <div v-if="states.length" class="state-grid">
-              <button v-if="states.includes('stand')" class="state-button" :disabled="!session||sendingState||!status?.enabled" @click="sendState('stand')"><PersonStanding :size="21"/><span>站立</span></button>
-              <button v-if="states.includes('unlock')" class="state-button" :disabled="!session||sendingState||!status?.enabled" @click="sendState('unlock')"><Unlock :size="21"/><span>解锁</span></button>
-              <button v-if="states.includes('lock')" class="state-button" :disabled="!session||sendingState||!status?.enabled" @click="sendState('lock')"><Lock :size="21"/><span>锁定</span></button>
-              <button v-if="states.includes('crouch')" class="state-button" :disabled="!session||sendingState||!status?.enabled" @click="sendState('crouch')"><ArrowDown :size="21"/><span>蹲下</span></button>
+              <button v-for="state in states" :key="state" class="state-button" :disabled="!session||sendingState||!status?.enabled" @click="sendState(state)"><component :is="stateIcons[state]??ArrowDown" :size="21"/><span class="state-label">{{stateLabel(state)}}<small v-if="stateKey(state)" class="state-key">{{stateKey(state)}}</small></span></button>
             </div>
             <p v-else class="control-muted">该设备没有可用的状态按键。</p>
             <div class="safety-row">
@@ -357,26 +375,45 @@ onUnmounted(()=>{
               <Gamepad2 :size="20"/>
               <div>
                 <h3>动作</h3>
-                <span>机器人侧执行 · 手柄组合键也可触发</span>
+                <span>机器人侧执行 · 随机器人的手柄组合键也可触发</span>
               </div>
             </header>
 
-            <div class="action-grid">
-              <button
-                v-for="item in actions"
-                :key="item.id"
-                class="action-button"
-                :disabled="!session||sendingAction||!status?.enabled"
-                :aria-label="`执行动作：${item.label}`"
-                @click="sendAction(item.id)"
-              >
-                <Gamepad2 :size="18"/><span>{{item.label}}</span>
-              </button>
+            <div v-if="prepareActions.length" class="action-group">
+              <p class="action-group-title">准备 / 阻尼模式下</p>
+              <div class="action-grid">
+                <button
+                  v-for="item in prepareActions"
+                  :key="item.id"
+                  class="action-button"
+                  :disabled="!session||sendingAction||!status?.enabled"
+                  :aria-label="`执行动作：${item.label}`"
+                  @click="sendAction(item.id)"
+                >
+                  <Gamepad2 :size="18"/><span>{{item.label}}</span>
+                </button>
+              </div>
+            </div>
+
+            <div v-if="walkingActions.length" class="action-group">
+              <p class="action-group-title">行走模式下</p>
+              <div class="action-grid">
+                <button
+                  v-for="item in walkingActions"
+                  :key="item.id"
+                  class="action-button"
+                  :disabled="!session||sendingAction||!status?.enabled"
+                  :aria-label="`执行动作：${item.label}`"
+                  @click="sendAction(item.id)"
+                >
+                  <Gamepad2 :size="18"/><span>{{item.label}}</span>
+                </button>
+              </div>
             </div>
 
             <p class="movement-note">
               <Gamepad2 :size="15"/>
-              手柄 LT + RT + 十字键上 由机器人侧识别，和平台按钮执行同一个动作。
+              动作不会替机器人切模式：先按上面的状态键进入对应模式，再点动作。
             </p>
           </section>
         </div>
@@ -433,6 +470,9 @@ onUnmounted(()=>{
 .state-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:16px 0 12px}
 .state-button{display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 8px;border:1px solid var(--border);border-radius:12px;background:#f7fafb;color:var(--ink);font-size:13px;cursor:pointer}
 .state-button:hover:not(:disabled){background:#eef8f6;border-color:#bfe7de}
+.state-label{display:flex;flex-direction:column;align-items:flex-start;line-height:1.2}
+.state-key{color:var(--muted);font-size:10px;font-weight:400}
+.state-button:disabled .state-key{opacity:.8}
 .control-muted{color:var(--muted);font-size:12px;margin:16px 0}
 .safety-row{display:flex;gap:9px;margin-top:auto;padding-top:8px}
 .stop-button{flex:1;justify-content:center}
@@ -440,11 +480,13 @@ onUnmounted(()=>{
 .safety-note{display:flex;align-items:center;gap:5px;margin:10px 0 0;color:var(--muted);font-size:11px}
 .control-hint{margin:0;padding:9px 12px;border-radius:11px;background:#f2fbf8;color:#187a67;font-size:12px}
 .action-card{grid-column:1/-1}
+.action-group{margin-top:16px}
+.action-group-title{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em}
 .action-grid{
   display:grid;
   grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
   gap:9px;
-  margin:16px 0 12px;
+  margin:0;
 }
 .action-button{
   display:flex;
