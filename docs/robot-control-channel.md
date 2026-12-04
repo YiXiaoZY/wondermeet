@@ -254,6 +254,13 @@ Content-Type: application/json
 
 前端按住 WASD/QE 时约每 300 ms 发一条 `move`；松开/指针离开/页面隐藏时发 `stop`。
 
+群控面板复用同一套控制报文，但**不建立租约**：
+
+- 左转/右转：`POST /api/v1/control/group/commands`，`command` 为 `{"type":"move","direction":"turn_left"|"turn_right"}`；前端按住约每 300 ms 发一次，TTL 0.8 s。
+- 松开/离开：`command` 为 `{"type":"stop"}`，TTL 5 s。
+- 群控的 `session_id` 以 `group-` 开头，每台机器人 `sequence` 从 1 开始；HTTP 结果只表示平台已发布，不代表机器人已执行。
+- 群控转向不需要二次确认；状态和一次性动作仍由前端二次确认。
+
 键盘与方向的对应关系（平台前端固定）：
 
 | 按键 | `direction` |

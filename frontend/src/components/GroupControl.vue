@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
+import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,Check,Gamepad2,LoaderCircle,Lock,Move3d,PersonStanding,ShieldAlert,ShieldCheck,Unlock,Users,X} from 'lucide-vue-next'
+import {ArrowDown,Check,Gamepad2,LoaderCircle,Lock,Move3d,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock,Users,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api} from '../api'
-import type {GroupCommand,GroupCommandResult,GroupControlStatus,GroupModel,GroupRobot,Robot} from '../api'
+import type {GroupCommand,GroupCommandResult,GroupControlStatus,GroupModel,GroupRobot,GroupTurnDirection,Robot} from '../api'
 
 const props=defineProps<{robots:Robot[]}>()
 const emit=defineEmits<{(e:'close'):void}>()
@@ -20,6 +20,11 @@ const confirmChecked=ref(false)
 const sending=ref(false)
 const error=ref('')
 const result=ref<GroupCommandResult|null>(null)
+const turning=ref<GroupTurnDirection|null>(null)
+let turnTimer:ReturnType<typeof setInterval>|undefined
+let turnInFlight=false
+let turnStopQueued=false
+let stopInFlight=false
 
 const stateOrder=['stand','unlock','lock','crouch']
 const stateLabels:Record<string,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下'}
@@ -55,6 +60,7 @@ const fallback=computed<GroupControlStatus>(()=>({
   reason:'群控接口尚未接入，当前为前端预览',
   states:[...stateOrder],
   actions:[{id:'dance-1',label:'跳舞1'}],
+  moves:['turn_left','turn_right'],
   models:localModels(),
 }))
 const data=computed(()=>status.value??fallback.value)
@@ -66,7 +72,9 @@ const selectedRobots=computed(()=>robotsInModel.value.filter(item=>selected.valu
 const allSelected=computed(()=>selectable.value.length>0&&selectable.value.every(item=>selected.value.includes(item.id)))
 const states=computed(()=>data.value.states.filter(item=>stateOrder.includes(item)))
 const actions=computed(()=>data.value.actions)
-const canChoose=computed(()=>selectedRobots.value.length>0&&!sending.value)
+const turns=computed<GroupTurnDirection[]>(()=>(data.value.moves??[]).filter((item):item is GroupTurnDirection=>item==='turn_left'||item==='turn_right'))
+const canChoose=computed(()=>selectedRobots.value.length>0&&!sending.value&&!turning.value)
+const canTurn=computed(()=>apiReady.value&&data.value.enabled&&selectedRobots.value.length>0&&!sending.value&&phase.value==='select')
 const canDispatch=computed(()=>apiReady.value&&data.value.enabled&&selectedRobots.value.length>0&&!!pending.value&&confirmChecked.value&&!sending.value)
 const notice=computed(()=>{
   if(apiReady.value&&data.value.enabled)return {tone:'ready',text:'群控通道已就绪'}
@@ -87,6 +95,7 @@ function ensureModel(){
 }
 
 async function load(){
+  stopTurn()
   loading.value=true
   error.value=''
   phase.value='select'
@@ -107,7 +116,7 @@ async function load(){
 }
 
 function selectModel(next:string){
-  if(next===model.value)return
+  if(next===model.value||turning.value)return
   model.value=next
   selected.value=[]
   phase.value='select'
@@ -119,12 +128,12 @@ function selectModel(next:string){
 
 function toggle(id:string){
   const robot=robotsInModel.value.find(item=>item.id===id)
-  if(!robot?.selectable||sending.value)return
+  if(!robot?.selectable||sending.value||turning.value)return
   selected.value=selected.value.includes(id)?selected.value.filter(item=>item!==id):[...selected.value,id]
 }
 
 function toggleAll(){
-  if(!selectable.value.length||sending.value)return
+  if(!selectable.value.length||sending.value||turning.value)return
   const ids=new Set(selected.value)
   if(allSelected.value){
     for(const robot of selectable.value)ids.delete(robot.id)
@@ -161,6 +170,8 @@ function back(){
 function commandText(command:GroupCommand|null){
   if(!command)return ''
   if(command.type==='state')return stateLabels[command.state]??command.state
+  if(command.type==='move')return command.direction==='turn_left'?'左转':'右转'
+  if(command.type==='stop')return '停止转向'
   return actions.value.find(item=>item.id===command.action_id)?.label??command.action_id
 }
 
@@ -176,29 +187,140 @@ function modelOnlineCount(item:GroupModel){
   return item.robots.filter(robot=>robot.online).length
 }
 
+async function postGroupCommand(command:GroupCommand){
+  const currentModel=activeModel.value
+  if(!currentModel)throw new Error('请选择机器人型号')
+  return api<GroupCommandResult>('/control/group/commands',{
+    method:'POST',
+    body:JSON.stringify({
+      brand:'hightorque',
+      model:currentModel.model,
+      robot_ids:selectedRobots.value.map(item=>item.id),
+      operator:operatorName(),
+      command,
+    }),
+  })
+}
+
 async function dispatch(){
   const command=pending.value
-  const currentModel=activeModel.value
-  if(!canDispatch.value||!command||!currentModel)return
+  if(!canDispatch.value||!command)return
   sending.value=true
   error.value=''
   try{
-    const response=await api<GroupCommandResult>('/control/group/commands',{
-      method:'POST',
-      body:JSON.stringify({
-        brand:'hightorque',
-        model:currentModel.model,
-        robot_ids:selectedRobots.value.map(item=>item.id),
-        operator:operatorName(),
-        command,
-      }),
-    })
-    result.value=response
+    result.value=await postGroupCommand(command)
     phase.value='result'
   }catch(e){
     error.value=e instanceof Error?e.message:'群控指令下发失败'
   }finally{
     sending.value=false
+  }
+}
+
+function turnLabel(direction:GroupTurnDirection){
+  return direction==='turn_left'?'左转':'右转'
+}
+function turnIcon(direction:GroupTurnDirection):Component{
+  return direction==='turn_left'?RotateCcw:RotateCw
+}
+
+function rejectedText(response:GroupCommandResult){
+  if(!response.rejected.length)return ''
+  const names=response.rejected.slice(0,3).map(item=>robotName(item.robot_id)).join('、')
+  return `部分机器人未下发转向：${names}${response.rejected.length>3?' 等':''}`
+}
+
+function stopTurn(){
+  turning.value=null
+  if(turnTimer){clearInterval(turnTimer);turnTimer=undefined}
+}
+
+async function sendTurn(direction:GroupTurnDirection){
+  if(turnInFlight||!canTurn.value)return
+  turnInFlight=true
+  try{
+    const response=await postGroupCommand({type:'move',direction})
+    const rejected=rejectedText(response)
+    if(rejected){
+      error.value=rejected
+      stopTurn()
+      turnStopQueued=true
+    }
+  }catch(e){
+    error.value=e instanceof Error?e.message:'群控转向下发失败'
+    stopTurn()
+    turnStopQueued=true
+  }finally{
+    turnInFlight=false
+    if(turnStopQueued){
+      turnStopQueued=false
+      if(!turning.value)void sendGroupStop()
+    }
+  }
+}
+
+async function sendGroupStop(){
+  if(!apiReady.value||!data.value.enabled||!selectedRobots.value.length||stopInFlight)return
+  stopInFlight=true
+  try{
+    const response=await postGroupCommand({type:'stop'})
+    if(response.rejected.length&&!error.value){
+      error.value=rejectedText(response).replace('转向','停止')
+    }
+  }catch(e){
+    if(!error.value)error.value=e instanceof Error?e.message:'群控停止指令下发失败'
+  }finally{
+    stopInFlight=false
+  }
+}
+
+function pressTurn(direction:GroupTurnDirection){
+  if(!canTurn.value||turning.value===direction)return
+  turning.value=direction
+  error.value=''
+  void sendTurn(direction)
+  if(turnTimer)clearInterval(turnTimer)
+  turnTimer=setInterval(()=>{
+    if(turning.value===direction)void sendTurn(direction)
+  },300)
+}
+
+function releaseTurn(direction:GroupTurnDirection){
+  if(turning.value!==direction)return
+  stopTurn()
+  if(turnInFlight)turnStopQueued=true
+  else void sendGroupStop()
+}
+
+function keyDirection(event:KeyboardEvent):GroupTurnDirection|null{
+  if(event.ctrlKey||event.metaKey||event.altKey)return null
+  const key=event.key.toLowerCase()
+  if(key==='q')return 'turn_left'
+  if(key==='e')return 'turn_right'
+  return null
+}
+
+function onKeyDown(event:KeyboardEvent){
+  if(event.repeat)return
+  const target=event.target as HTMLElement|null
+  if(target?.closest('input,textarea,select,[contenteditable="true"]'))return
+  const direction=keyDirection(event)
+  if(!direction)return
+  event.preventDefault()
+  pressTurn(direction)
+}
+
+function onKeyUp(event:KeyboardEvent){
+  const direction=keyDirection(event)
+  if(!direction)return
+  event.preventDefault()
+  releaseTurn(direction)
+}
+
+function onVisibilityChange(){
+  if(document.hidden){
+    stopTurn()
+    void sendGroupStop()
   }
 }
 
@@ -212,14 +334,31 @@ function reset(){
 
 function close(){
   if(sending.value)return
+  stopTurn()
+  if(turnInFlight)turnStopQueued=true
+  else void sendGroupStop()
   emit('close')
 }
 
-onMounted(()=>{void load()})
+onMounted(()=>{
+  void load()
+  window.addEventListener('keydown',onKeyDown)
+  window.addEventListener('keyup',onKeyUp)
+  document.addEventListener('visibilitychange',onVisibilityChange)
+})
+onUnmounted(()=>{
+  window.removeEventListener('keydown',onKeyDown)
+  window.removeEventListener('keyup',onKeyUp)
+  document.removeEventListener('visibilitychange',onVisibilityChange)
+  if(turning.value){
+    stopTurn()
+    void sendGroupStop()
+  }
+})
 </script>
 
 <template>
-  <Modal title="群控 · 高擎" subtitle="统一状态与动作 · 运动控制仍在单机控制台" wide @close="close">
+  <Modal title="群控 · 高擎" subtitle="统一状态、动作与转向 · 前后左右运动仍在单机控制台" wide @close="close">
     <div class="group-panel">
       <div v-if="!loading" class="group-notice" :class="`is-${notice.tone}`" role="status">
         <ShieldCheck v-if="notice.tone==='ready'" :size="18"/>
@@ -227,12 +366,13 @@ onMounted(()=>{void load()})
         <span>{{notice.text}}</span>
         <button v-if="!apiReady" class="text-button" @click="load">重试</button>
       </div>
+      <p v-if="error&&phase==='select'" class="form-error" role="alert">{{error}}</p>
 
       <div v-if="loading" class="group-loading"><LoaderCircle class="spinning" :size="22"/>正在读取群控通道…</div>
 
       <template v-else-if="phase==='select'">
         <div v-if="models.length" class="group-model-tabs">
-          <button v-for="item in models" :key="item.model" class="group-model-tab" :class="{active:item.model===activeModel?.model}" @click="selectModel(item.model)">
+          <button v-for="item in models" :key="item.model" class="group-model-tab" :class="{active:item.model===activeModel?.model}" :disabled="!!turning" @click="selectModel(item.model)">
             {{item.model}}<span>{{modelOnlineCount(item)}}</span>
           </button>
         </div>
@@ -251,7 +391,7 @@ onMounted(()=>{void load()})
 
           <div class="group-robot-list">
             <label v-for="robot in robotsInModel" :key="robot.id" class="group-robot" :class="{disabled:!robot.selectable}">
-              <input type="checkbox" :checked="selected.includes(robot.id)" :disabled="!robot.selectable||sending" @change="toggle(robot.id)"/>
+              <input type="checkbox" :checked="selected.includes(robot.id)" :disabled="!robot.selectable||sending||!!turning" @change="toggle(robot.id)"/>
               <span class="group-robot-main">
                 <strong>{{robot.name}}</strong>
                 <span>{{robot.number}} · {{robot.zone||'未分配区域'}}</span>
@@ -262,6 +402,18 @@ onMounted(()=>{void load()})
           </div>
 
           <div class="group-actions">
+            <section v-if="turns.length" class="group-card turn-card">
+              <header><RotateCcw :size="20"/><div><h3>统一转向</h3><span>按住转向，松开发送停止</span></div></header>
+              <div class="group-turn-grid">
+                <button v-for="direction in turns" :key="direction" class="group-turn-button" :class="{'is-active':turning===direction}" :disabled="!canTurn" @pointerdown.prevent="pressTurn(direction)" @pointerup="releaseTurn(direction)" @pointerleave="releaseTurn(direction)" @pointercancel="releaseTurn(direction)">
+                  <component :is="turnIcon(direction)" :size="22"/>
+                  <span>{{turnLabel(direction)}}</span>
+                  <kbd>{{direction==='turn_left'?'Q':'E'}}</kbd>
+                </button>
+              </div>
+              <p class="group-hint"><RotateCcw :size="14"/>按住按钮或 Q/E 立即下发，松开发送停止；不需要二次确认。</p>
+            </section>
+
             <section class="group-card">
               <header><ShieldCheck :size="20"/><div><h3>统一状态</h3><span>四状态统一切换</span></div></header>
               <div v-if="states.length" class="group-state-grid">
@@ -287,7 +439,7 @@ onMounted(()=>{void load()})
             </section>
           </div>
 
-          <p class="group-hint movement-hint"><Move3d :size="15"/>运动控制不在此处，请进入单台设备的控制台操作。</p>
+          <p class="group-hint movement-hint"><Move3d :size="15"/>群控只提供左转/右转；前后左右运动仍在单台设备控制台。</p>
         </template>
       </template>
 
@@ -374,6 +526,14 @@ onMounted(()=>{void load()})
 .group-robot-state.online .status-dot{background:var(--mint)}
 .group-robot-reason{max-width:110px;color:#a14332;font-size:10px;line-height:1.4;text-align:right}
 .group-actions{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.turn-card{grid-column:1/-1}
+.group-turn-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+.group-turn-button{display:flex;align-items:center;justify-content:center;gap:8px;padding:13px 10px;border:1px solid var(--border);border-radius:12px;background:#f7fafb;color:var(--ink);font-size:13px;font-weight:600;cursor:pointer;touch-action:none;user-select:none}
+.group-turn-button:hover:not(:disabled){background:#eef8f6;border-color:#bfe7de}
+.group-turn-button.is-active{background:#e2f7f1;border-color:#7fd2c1;color:#0f7d68;box-shadow:inset 0 0 0 1px #7fd2c1}
+.group-turn-button:disabled{opacity:.45;cursor:not-allowed}
+.group-turn-button kbd{padding:1px 5px;border:1px solid #dbe5e9;border-radius:5px;background:#fff;color:var(--muted);font-family:inherit;font-size:9px;font-weight:500}
+.group-model-tab:disabled{opacity:.5;cursor:not-allowed}
 .group-card{border:1px solid var(--border);border-radius:15px;padding:13px;background:#fff;min-width:0;display:flex;flex-direction:column}
 .group-card header{display:flex;align-items:flex-start;gap:8px;color:var(--mint)}
 .group-card header>div{display:flex;flex-direction:column;gap:1px;min-width:0}

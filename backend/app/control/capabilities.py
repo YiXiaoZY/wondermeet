@@ -9,12 +9,34 @@ from ..brands import adapter_supported, canonical_brand
 
 
 MOVE_DIRECTIONS = ('forward', 'backward', 'left', 'right', 'turn_left', 'turn_right')
+# 群控只提供原地转向；前后左右仍在单机控制台操作。
+GROUP_TURN_DIRECTIONS = ('turn_left', 'turn_right')
 ROBOT_STATES = ('stand', 'unlock', 'lock', 'crouch')
 # One-shot actions are deliberately a server-side whitelist. The frontend only
 # renders what the platform advertises, so adding an action never requires a
 # frontend rebuild and an unknown action can never reach the robot.
 ACTION_SPECS = (
     {'id': 'dance-1', 'label': '跳舞1'},
+)
+# K1 has no waists and no supported lie-down; its state keys are 准备 / 行走 / 阻尼,
+# which map to Booster's RobotMode instead of a Hightorque FSM code. ``mode`` tells
+# the console which state the action needs, so the buttons can be grouped.
+# 顺序即控制台按钮顺序，按遥控器的升级顺序排：阻尼 → 准备 → 行走模式。
+BOOSTER_STATES = ('lock', 'stand', 'unlock')
+BOOSTER_STATE_LABELS = {'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式'}
+# 遥控器上的对应按键（用户确认）：L2 + Back 阻尼 / L2 + Start 准备 / R2 + A 行走。
+# 只用于在控制台按钮上提示操作员，平台不理解按键本身，也不做模式互锁——K1 的
+# 行走模式要求先进入准备模式，这一点交给控制桥的 RobotMode 状态机兜底。
+BOOSTER_STATE_KEYS = {
+    'stand': 'L2 + Start',
+    'unlock': 'R2 + A',
+    'lock': 'L2 + Back',
+}
+BOOSTER_ACTION_SPECS = (
+    {'id': 'get-up', 'label': '起身', 'mode': 'prepare'},
+    {'id': 'handshake', 'label': '握手', 'mode': 'walking'},
+    {'id': 'wave', 'label': '挥手', 'mode': 'walking'},
+    {'id': 'kick', 'label': '踢球', 'mode': 'walking'},
 )
 
 _CONTROL_ADAPTERS = {
@@ -24,6 +46,17 @@ _CONTROL_ADAPTERS = {
         'rotate': True,
         'states': ROBOT_STATES,
         'actions': ACTION_SPECS,
+    },
+    # Booster K1 control bridge: WASD/QE movement plus three RobotMode keys. Only
+    # actions with a confirmed SDK call are whitelisted; the rest wait for the
+    # robot-side probe (docs/booster-k1-control-plan.md §4).
+    'booster': {
+        'move': True,
+        'rotate': True,
+        'states': BOOSTER_STATES,
+        'state_labels': BOOSTER_STATE_LABELS,
+        'state_keys': BOOSTER_STATE_KEYS,
+        'actions': BOOSTER_ACTION_SPECS,
     },
 }
 
@@ -41,6 +74,8 @@ def brand_capabilities(brand):
             'move': False,
             'rotate': False,
             'states': [],
+            'state_labels': {},
+            'state_keys': {},
             'actions': [],
             'stop': False,
             'speed': 'default',
@@ -50,6 +85,8 @@ def brand_capabilities(brand):
         'move': adapter['move'],
         'rotate': adapter['rotate'],
         'states': list(adapter['states']),
+        'state_labels': dict(adapter.get('state_labels', {})),
+        'state_keys': dict(adapter.get('state_keys', {})),
         'actions': [dict(item) for item in adapter.get('actions', ())],
         'stop': True,
         'speed': 'default',

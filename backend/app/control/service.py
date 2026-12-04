@@ -34,7 +34,7 @@ from ..brands import canonical_brand, canonical_device_number, model_key
 from ..config import Settings
 from ..robots.store import RobotNotFound, RobotStore
 from ..telemetry.credentials import BridgeCredentials
-from .capabilities import brand_capabilities, capabilities_for
+from .capabilities import GROUP_TURN_DIRECTIONS, brand_capabilities, capabilities_for
 from .models import CommandRequest, GroupCommandRequest
 
 
@@ -242,11 +242,12 @@ class ControlService:
             'reason': reason,
             'states': list(capabilities['states']) if supported else [],
             'actions': [dict(item) for item in capabilities['actions']] if supported else [],
+            'moves': list(GROUP_TURN_DIRECTIONS) if supported else [],
             'models': list(models.values()),
         }
 
     def group_command(self, data: GroupCommandRequest) -> dict:
-        """Apply one state or action to several same-model robots.
+        """Apply one state, action, turn or stop to several same-model robots.
 
         The batch is pre-checked as a whole: a missing, offline, demo, mixed-model
         or currently single-controlled robot rejects the complete batch before
@@ -263,10 +264,16 @@ class ControlService:
         if command.type == 'state':
             if command.state not in capabilities['states']:
                 raise ControlError(409, '该设备不支持此状态指令')
-        else:
+        elif command.type == 'action':
             allowed = {item['id'] for item in capabilities['actions']}
             if command.action_id not in allowed:
                 raise ControlError(409, '该设备不支持此动作')
+        elif command.type == 'move':
+            if (
+                not capabilities['rotate']
+                or command.direction not in GROUP_TURN_DIRECTIONS
+            ):
+                raise ControlError(409, '该设备不支持此转向指令')
 
         requested_model = model_key(data.model)
         robots: list[dict] = []
@@ -308,11 +315,18 @@ class ControlService:
                     self._publish(
                         robot, command_session, sequence, 'state', state=command.state
                     )
-                else:
+                elif command.type == 'action':
                     self._publish(
                         robot, command_session, sequence, 'action',
                         action_id=command.action_id,
                     )
+                elif command.type == 'move':
+                    self._publish(
+                        robot, command_session, sequence, 'move',
+                        direction=command.direction,
+                    )
+                else:
+                    self._publish(robot, command_session, sequence, 'stop')
             except ControlError as exc:
                 rejected.append({
                     'robot_id': robot['id'],

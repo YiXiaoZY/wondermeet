@@ -12,6 +12,8 @@ from backend.app.config import Settings
 
 TOKEN = 'hightorque-token'
 NUMBER = 'HQ-001'
+BOOSTER_TOKEN = 'booster-token'
+BOOSTER_NUMBER = 'K1-001'
 
 
 class FakePublisher:
@@ -78,6 +80,48 @@ def make_hightorque(client, number=NUMBER, name='高擎测试机', model='Mini H
     return response.json()
 
 
+def make_booster(client, number=BOOSTER_NUMBER, name='Booster 测试机', model='K1',
+                 ip='192.168.1.127', zone='主展厅'):
+    response = client.post('/api/v1/robots', json={
+        'number': number,
+        'name': name,
+        'brand': 'booster',
+        'model': model,
+        'ip': ip,
+        'zone': zone,
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def ingest_booster(client, number=BOOSTER_NUMBER):
+    body = {
+        'schema': 'wondermeet.booster.v1',
+        'brand': 'booster',
+        'model': 'K1',
+        'device_number': number,
+        'state': {
+            'observed_at': datetime.now(timezone.utc).isoformat(),
+            'battery_percent': 72,
+            'health_status': 'normal',
+        },
+    }
+    payload = json.dumps(body, ensure_ascii=False, separators=(',', ':'))
+    signature = hmac.new(BOOSTER_TOKEN.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    client.app.state.mqtt_ingest(
+        f'wondermeet/robot/{number}/state',
+        json.dumps({'payload': payload, 'signature': signature}, ensure_ascii=False),
+    )
+
+
+def decode_booster(envelope):
+    outer = json.loads(envelope)
+    payload = outer['payload']
+    expected = hmac.new(BOOSTER_TOKEN.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    assert outer['signature'] == expected
+    return json.loads(payload)
+
+
 @pytest.fixture
 def publisher():
     return FakePublisher()
@@ -89,7 +133,8 @@ def client(tmp_path, publisher):
         data_dir=tmp_path,
         poll=False,
         control_enabled=True,
-        bridge_env={'WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN': TOKEN},
+        bridge_env={'WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN': TOKEN,
+                    'WONDERMEET_BOOSTER_BRIDGE_TOKEN': BOOSTER_TOKEN},
     )
     with TestClient(create_app(configured, control_publisher=publisher)) as test_client:
         yield test_client
@@ -211,6 +256,60 @@ def test_action_payload_validation(client):
     assert wrong.status_code == 422
 
 
+def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
+    robot = make_booster(client)
+    ingest_booster(client)
+    status = client.get(f"/api/v1/robots/{robot['id']}/control").json()
+    assert status['supported'] is True
+    assert status['online'] is True
+    capabilities = status['capabilities']
+    # K1 没有 waist、也没有可用的 lie-down，所以只暴露三个 RobotMode 键。
+    # 顺序跟遥控器一致：阻尼 → 准备 → 行走模式。
+    assert capabilities['states'] == ['lock', 'stand', 'unlock']
+    assert capabilities['state_labels'] == {
+        'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式',
+    }
+    # 遥控器按键提示（用户确认：L2+Start 准备 / R2+A 行走 / L2+Back 阻尼）。
+    assert capabilities['state_keys'] == {
+        'stand': 'L2 + Start',
+        'unlock': 'R2 + A',
+        'lock': 'L2 + Back',
+    }
+    # 只放行有确定 SDK 调用的动作；握手/挥手/起身/踢球之外的先不登记。
+    assert [item['id'] for item in capabilities['actions']] == [
+        'get-up', 'handshake', 'wave', 'kick',
+    ]
+    assert {item['id']: item['mode'] for item in capabilities['actions']} == {
+        'get-up': 'prepare', 'handshake': 'walking', 'wave': 'walking', 'kick': 'walking',
+    }
+
+    session_id = client.post(
+        f"/api/v1/robots/{robot['id']}/control/takeover", json={'operator': '测试员'}
+    ).json()['session_id']
+
+    crouch = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'state', 'state': 'crouch',
+    })
+    assert crouch.status_code == 409
+
+    dance = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'action', 'action_id': 'dance-1',
+    })
+    assert dance.status_code == 409
+
+    wave = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'action', 'action_id': 'wave',
+    })
+    assert wave.status_code == 200, wave.text
+    topic, envelope = publisher.messages[-1]
+    assert topic == 'wondermeet/robot/K1-001/control'
+    message = decode_booster(envelope)
+    assert message['brand'] == 'booster'
+    assert message['device_number'] == 'K1-001'
+    assert message['command']['action'] == 'action'
+    assert message['command']['action_id'] == 'wave'
+
+
 def test_stop_without_session_is_allowed(client, publisher):
     robot = make_hightorque(client)
     ingest(client)
@@ -289,6 +388,7 @@ def test_group_status_groups_same_model_robots(client):
     assert body['brand'] == 'hightorque'
     assert body['states'] == ['stand', 'unlock', 'lock', 'crouch']
     assert body['actions'] == [{'id': 'dance-1', 'label': '跳舞1'}]
+    assert body['moves'] == ['turn_left', 'turn_right']
     assert len(body['models']) == 1
     model = body['models'][0]
     assert model['model'] == 'Mini Hi'
@@ -358,6 +458,63 @@ def test_group_action_command_uses_whitelist_and_ttl(client, publisher):
     })
     assert rejected.status_code == 409
     assert len(publisher.messages) == before
+
+
+def test_group_turn_and_stop_are_published_without_confirmation(client, publisher):
+    first = make_hightorque(client)
+    second = make_hightorque(
+        client, number='HQ-002', name='高擎二号', ip='192.168.1.131'
+    )
+    ingest(client)
+    ingest(client, number='HQ-002')
+    before = len(publisher.messages)
+
+    response = client.post('/api/v1/control/group/commands', json={
+        'brand': 'hightorque',
+        'model': 'Mini Hi',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'move', 'direction': 'turn_left'},
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['command'] == {'type': 'move', 'direction': 'turn_left'}
+    assert body['rejected'] == []
+    assert len(publisher.messages) == before + 2
+
+    messages = [decode(envelope) for _, envelope in publisher.messages[before:]]
+    assert {message['device_number'] for message in messages} == {'HQ-001', 'HQ-002'}
+    for message in messages:
+        command = message['command']
+        assert command['action'] == 'move'
+        assert command['direction'] == 'turn_left'
+        assert command['session_id'].startswith('group-')
+        issued = datetime.fromisoformat(command['issued_at'])
+        expires = datetime.fromisoformat(command['expires_at'])
+        assert 0.7 <= (expires - issued).total_seconds() <= 0.9
+
+    before_stop = len(publisher.messages)
+    stop = client.post('/api/v1/control/group/commands', json={
+        'brand': 'hightorque',
+        'model': 'Mini Hi',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'stop'},
+    })
+    assert stop.status_code == 200, stop.text
+    assert len(publisher.messages) == before_stop + 2
+    for _, envelope in publisher.messages[before_stop:]:
+        command = decode(envelope)['command']
+        assert command['action'] == 'stop'
+        issued = datetime.fromisoformat(command['issued_at'])
+        expires = datetime.fromisoformat(command['expires_at'])
+        assert 4.5 <= (expires - issued).total_seconds() <= 5.5
+
+    invalid = client.post('/api/v1/control/group/commands', json={
+        'brand': 'hightorque',
+        'model': 'Mini Hi',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'move', 'direction': 'forward'},
+    })
+    assert invalid.status_code == 422
 
 
 def test_group_rejects_offline_robot_before_publishing(client, publisher):
