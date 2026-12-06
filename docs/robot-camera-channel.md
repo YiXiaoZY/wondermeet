@@ -25,6 +25,8 @@ GET /api/v1/robots/{device_number}/camera/snapshot # 单帧 JPEG，无帧 204
 GET /api/v1/robots/{device_number}/camera/stream   # multipart/x-mixed-replace MJPEG
 ```
 
+MJPEG 默认按 20 fps 推给浏览器（实际帧率还受机器人推帧速度限制），可用 `WONDERMEET_STREAM_FPS` 调整，取值夹在 1–30（`MAX_FPS`），非数字退回 20；改完重启后端。
+
 前端 `RobotControl.vue` 在接管面板里用 `<img :src=".../stream">` 显示，每 5 s 刷新一次状态；
 摄像头不可用时显示占位文案，不影响接管/移动/急停。
 
