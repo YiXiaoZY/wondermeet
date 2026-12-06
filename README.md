@@ -101,6 +101,16 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 只读：平台只订阅状态话题，不向 ZQ 发布任何控制 / 运动话题。
 - 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；`ZQ-001` 变为 online，设备详情显示「众擎 ZQ ROS2 → MQTT」。
 
+### 机器人视频（相机推流）
+
+接管控制台里的「前视画面」不走场馆摄像头，而是由机器人侧的独立推帧桥把 JPEG 帧推给平台；平台只在内存里保留每台设备最新一帧，多开浏览器也只占一份带宽。协议细节见 `docs/robot-camera-channel.md`。
+
+- 推帧：`POST /api/v1/robots/{device_number}/camera/frames`，`Content-Type: image/jpeg`，头带 `X-Bridge-Token`（与遥测同一个 bridge token）和 `X-Device-Number`；单帧 ≤ 1 MiB、每台上限 30 fps，成功返回 `202`。
+- 读取：`GET .../camera`（状态）、`.../camera/snapshot`（单帧，无帧 204）、`.../camera/stream`（MJPEG）。超过 5 s 没有新帧视为断流，前端显示占位并自动重连。
+- 机器人侧（K1）：`booster@192.168.1.127:/home/booster/wondermeet_camera`，订阅 `/boostercamera/head/rgb`（NV12 544×448），8 fps、JPEG q70 约 37 KB/帧；`bash run.sh` 启动，`bash run.sh --dry-run --max-frames 3 --save-first /tmp/k1.jpg` 可离线自测。
+- 视频不落盘、不录像；推帧桥只发 HTTP，不订阅控制话题，控制链路和急停不受影响。
+- 自检：平台更新后 `GET /api/v1/robots/K1-002/camera` 返回 `available:true`、`width/height`，接管面板「前视画面」出图。
+
 ### MQTT / C++ ROS2 接入（当前推荐）
 
 链路：G1 的 C++ ROS2 发送节点 → 192.168.1.128:1883 Mosquitto → 本地 C++ ROS2 接收节点 → FastAPI 验签 / SQLite / 前端。后端自动管理 C++ 接收节点的启动、退出和异常重启，不需要单独启动消费者。Mosquitto 由已启用的系统服务启动；它不是 Python/C++ 后端进程的一部分。
