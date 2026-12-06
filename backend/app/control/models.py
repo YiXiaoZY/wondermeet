@@ -139,6 +139,8 @@ class GroupRobotStatus(BaseModel):
 class GroupModelStatus(BaseModel):
     model: str
     robots: list[GroupRobotStatus]
+    # 型号级动作白名单：Mini Pi 没有动作库，群控台按选中型号隐藏动作按钮。
+    actions: list[ControlAction] = []
 
 
 class GroupControlStatus(BaseModel):

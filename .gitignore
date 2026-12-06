@@ -14,3 +14,4 @@ bridge/ros2_ws/install/
 bridge/ros2_ws/log/
 bridge/ros2_ws/.deps/
 bridge/ros2_ws/.publisher.lock
+bridge/booster_robotics_sdk-main/

@@ -4,12 +4,12 @@
 
 ## 目前已实现
 
-- 品牌入口：宇树科技、高擎机器人、未来动力机器人、Booster机器人、众擎机器人、智元机器人。品牌卡片是入口预设；目前宇树 G1、高擎 Mini Hi/Pi、Booster K1、智元 X2、未来动力 Vlai X1 已接通 MQTT，其余品牌尚未验证。机器人插画为概念示意，不是产品照片。型号可手动输入，预设型号仅用于填写提示，未来动力具体机型待现场确认。
+- 品牌入口：宇树科技、高擎机器人、未来动力机器人、Booster机器人、众擎机器人、智元机器人。品牌卡片是入口预设；目前宇树 G1、高擎 Mini Hi/Pi、Booster K1、智元 X2、未来动力 Vlai X1、众擎 ZQ 已接通 MQTT，其余品牌尚未验证。机器人插画为概念示意，不是产品照片。型号可手动输入，预设型号仅用于填写提示，未来动力具体机型待现场确认。
 - 品牌下多设备列表、搜索、在线 / 告警筛选、设备详情、最近采集记录。
 - 添加设备：品牌、型号、编号、名称、局域网 IPv4、采集服务端口、区域。编号全局唯一，真实设备 IP + 端口不可重复；同一 IP 可配置不同采集服务端口。
 - 删除设备：进入设备详情后点底部「移除设备」并确认。删除会同时清除该设备的采集历史（缓存位），释放编号与 IP + 端口占用，数据库开启了增量自动回收，腾出的页会归还文件，可立即用同一编号重新添加。
 - 修改设备信息：添加设备后，进入设备详情点「设备名称」或「设备型号」右侧的「修改」；名称最多 60 字，型号最多 40 字（高擎可选 Mini Hi / Mini Hi_Plus / Mini Pi / Mini Pi+，也可手输），编号、IP、端口等登记信息固定不变，修改不影响采集。
-- 接管控制台：设备详情内点「进入控制台」，用 W/A/S/D 前后左右、Q/E 左右转，移动固定使用机器人默认速度，松开按键即停止；高擎机器人额外提供站立 / 解锁 / 锁定 / 蹲下四个状态键、动作按钮（当前示例为「跳舞1」）和急停。动作也可以由机器人侧手柄 `LT + RT + 十字键上` 触发，但手柄识别需在机器人侧实现。平台侧接口已接通但默认关闭，需在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1`；机器人侧控制桥尚未实现。
+- 接管控制台：设备详情内点「进入控制台」，用 W/A/S/D 前后左右、Q/E 左右转，移动固定使用机器人默认速度，松开按键即停止；高擎机器人额外提供站立 / 解锁 / 锁定 / 蹲下四个状态键、动作按钮（当前示例为「跳舞1」，Mini Pi 型号没有动作库，按钮按型号隐藏）和急停。动作也可以由机器人侧手柄 `LT + RT + 十字键上` 触发，但手柄识别需在机器人侧实现。平台侧接口已接通但默认关闭，需在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1`；机器人侧控制桥尚未实现。
 - G1 只读采集服务协议与后台自动轮询（每 3 秒），接口校验协议、品牌、型号、编号和采集时间。
 - 设备与采集记录持久化到 SQLite；每台设备最多保留 1000 条记录，界面显示最近 30 条。
 - 演示数据需要主动点「体验演示」载入，所有演示设备均带「演示」标识；可单独清除，不影响真实设备。默认数据库为空。
@@ -62,7 +62,7 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 兼容别名：早期 Booster 桥把 `schema` 写成 `k1-001`、`device_number` 写成 `K1`；映射保存在 `backend/app/brands/booster.py`。新包已发标准值，旧桥全部下线后可删除。
 - 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；设备详情显示 `Booster K1 ROS2 → MQTT`。
 
-### 智元 灵犀 X2 接入
+### 智元 灵犀 X2 / A3 接入
 
 智元灵犀 X2（ROS 2 Humble，机载 Ubuntu 22.04）也走 MQTT 签名链路，发送端是机器人自带的 C++ 包 `/home/agi/aimdk/src/robot_mqtt_bridge`（不在本仓库内），1 Hz 发布：
 
@@ -71,13 +71,14 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 报文：`schema=wondermeet.agibot.x2.v1`、`brand=agibot`、`model=X2`。型号族同时接受 `X2 / 灵犀 X2 / 灵犀 X2 Ultra` 三种写法，都映射到同一 schema。
 - 密钥：智元专用 `WONDERMEET_AGIBOT_BRIDGE_TOKEN`（未设置时回退通用 `WONDERMEET_BRIDGE_TOKEN`）。机器人侧在 `~/.config/wondermeet/bridge_token`（600）。
 - 一机一密钥：同一品牌想给每台机器人单独发密钥时，按「品牌 + 型号」配变量即可，优先级高于品牌级密钥：`WONDERMEET_AGIBOT_X2_BRIDGE_TOKEN`（灵犀 X2）、`WONDERMEET_AGIBOT_A3_BRIDGE_TOKEN`（A3）。变量名由 `token_variable()` 生成，规则是品牌_型号 转大写、非字母数字换成下划线。
-- A3：型号族 `wondermeet.agibot.a3.v1` 定义在 `backend/app/brands/agibot.py`；桥端 `config/*.yaml` 里要保持 `schema` 与之一致，否则报文会被判「Invalid robot schema」。
+- A3（192.168.1.136，机载桥沿用「灵犀 A3」模板）：型号族 `wondermeet.agibot.a3.v1`，桥端实际把品牌写成 `zhiyuan`、schema 写成 `wondermeet.zhiyuan.a3.v1`，平台在 `backend/app/brands/agibot.py` 用 `aliases=('zhiyuan',)` 和 `schema_aliases` 兼容，登记品牌仍写「智元 / agibot」即可。
+- A3 报文形状与 X2 不同：`state` 只有 `battery_1`、`battery_2`（各自 `connected / charge_percent / temperature_c`）、`robot_state`（如「待机」）、`has_fault`、`active_fault_count`，没有顶层电量和温度。平台按「双电池取较低一块做电量、取较高温度做温度、`temperature_source=battery_or_bms_max`、`robot_state` 作为工作状态」折算成通用字段；`has_fault=true` 时落一条 `A3_ACTIVE_FAULT` 故障，界面的健康状态变「存在故障」。两块电池的原始读数在设备详情接口的 `battery_1` / `battery_2` 里；前端详情弹窗对这类双电池设备拆成「电池1 / 电池2」两格显示，单电池设备仍显示一格「电池电量」。
 - 旧密钥兼容：桥进程在启动时读取 token，改文件后要重启桥。如果旧配置仍使用高擎密钥，`backend/app/brands/agibot.py` 的 `legacy_token_variables` 允许智元遥测用 `WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN` 验签。确认机器人端已切换到智元密钥后，可以删掉这条兼容。
-- 温度来源：X2 桥上报 `temperature_source=battery_temperature`（用电池温度本身作来源），平台 `Snapshot` 同时接受 `motor_max`、`battery_or_bms_max`、`battery_temperature` 三种写法。
+- 温度来源：X2 桥上报 `temperature_source=battery_temperature`（用电池温度本身作来源），平台 `Snapshot` 同时接受 `motor_max`、`battery_or_bms_max`、`battery_temperature` 三种写法；高擎 Mini Pi 新桥的旧写法 `battery` 会归一化成 `battery_temperature` 后入库。
 - 依赖：宿主机需要 paho 运行库；本机放在 `/opt/robot_mqtt_bridge_vendor/lib`（`libpaho-mqtt3a/3c/pp3`），由 systemd 单元注入 `LD_LIBRARY_PATH`。
 - 手动启动：`bash ~/start_x2_bridge.sh`（前台运行，Ctrl-C 停止；脚本会先检查是否已有实例）。机上另装了 `/etc/systemd/system/x2-mqtt-bridge.service`（`User=agi`，已 `disable`，不开机自启），需要时也可 `sudo systemctl start x2-mqtt-bridge`。
 - 常见坑：launch 读的是 **install 里的** `share/robot_mqtt_bridge/config/x2.yaml`，改完 `src/.../config/x2.yaml` 必须 `cp` 到 install 再重启；同一台机器只能有一个 `robot_mqtt_bridge_node`，重复实例会因相同 `client_id` 互相踢下线，旧实例还可能带着旧密钥发报文（被验签拒收）。
-- 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；设备详情显示 `智元 X2 ROS2 → MQTT`。
+- 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；设备详情显示 `智元机器人 ROS2 → MQTT`。
 
 ### 未来动力 Vlai X1 接入
 
@@ -88,6 +89,17 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 密钥：`WONDERMEET_FUTURE_DYNAMICS_BRIDGE_TOKEN`（品牌级），也可用 `WONDERMEET_FUTURE_DYNAMICS_X1_BRIDGE_TOKEN` 做单机密钥。
 - `state` 里目前是 `online`、`mqtt_connected`、`service{unit,state,active}`、左右臂 `leader/follower.joints[7] + gripper`，**没有电池/温度字段**。平台的 `Snapshot.arms`（`ArmsSnapshot → ArmPair → ArmReading`）原样接收这四组读数，前端详情弹窗对 `future_dynamics` 品牌显示「左臂/右臂 × 主臂/从臂」的 J1–J7 关节角（由弧度换算为度，1 位小数）与夹爪开合量，不再显示电量、温度；列表卡片显示「双臂 28 轴」。要从桥端补电池/温度，需要先在 payload 里加 `battery_percent`/`temperature` 等字段。
 - 自检：`ping 192.168.1.128`（机内 <10ms）、`python3 -c "import socket;s=socket.create_connection(('192.168.1.128',1883),3)"`、`systemctl status wondermeet-vlai-mqtt`；平台侧 `accepted` 增长、`Vlai-001` 变 online、adapter 显示「未来动力 Vlai ROS2 → MQTT」，详情里四个臂组都有数据。
+
+### 众擎 ZQ 接入
+
+众擎 ZQ（EngineAI，ROS 2）的机上桥是从高擎 Mini Pi 模板改出来的，1 Hz 向 `wondermeet/robot/ZQ-001/state` 发布签名遥测，报文里还留着几处旧写法，协议定义在 `backend/app/brands/engineai.py`：
+
+- 报文：`schema="zq-001"`（桥端旧写法，平台协议名是 `wondermeet.engineai.v1`，两者都接受，映射在 `schema_aliases`）、`brand="engineai"`、`model="ZQ"`，带 `source_ip`。
+- `state`：`operating_state`、`current_motion_task`、`available_transition_motions`、`battery_percent`、`temperature`、`health_status`、`faults`、`diagnostic_scope`。当前桥还没有接电池话题，电量 / 温度上报 `null`，界面显示为未知。
+- 密钥：平台只认专用 `WONDERMEET_ENGINEAI_BRIDGE_TOKEN`（值只在 `.env`；单机 `WONDERMEET_ENGINEAI_ZQ_BRIDGE_TOKEN` 可覆盖），不再接受高擎模板的旧令牌。机器人上的令牌文件（600 权限）必须写入同一个值，改完重启 ZQ 桥；`.env` 只在后端启动时加载，改完要重启后端。
+- 型号族目前只接入 `ZQ`；`PM01`、`SE01`、`T800` 在品牌目录里可见，但登记后仍显示「品牌接口待接入」，等对应机型的桥接字段核对后再开。
+- 只读：平台只订阅状态话题，不向 ZQ 发布任何控制 / 运动话题。
+- 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；`ZQ-001` 变为 online，设备详情显示「众擎 ZQ ROS2 → MQTT」。
 
 ### MQTT / C++ ROS2 接入（当前推荐）
 

@@ -5,7 +5,7 @@ make the takeover button appear: the robot-side control bridge has to implement
 the ``wondermeet.control.v1`` contract first.
 """
 
-from ..brands import adapter_supported, canonical_brand
+from ..brands import adapter_supported, canonical_brand, model_key
 
 
 MOVE_DIRECTIONS = ('forward', 'backward', 'left', 'right', 'turn_left', 'turn_right')
@@ -33,11 +33,21 @@ BOOSTER_STATE_KEYS = {
     'lock': 'L2 + Back',
 }
 BOOSTER_ACTION_SPECS = (
-    {'id': 'get-up', 'label': '起身', 'mode': 'prepare'},
+    # 起身本身在准备模式触发，进入行走是执行结果，不是前置条件，所以 mode 仍是 prepare。
+    {'id': 'get-up', 'label': '起身（进入行走）', 'mode': 'prepare'},
     {'id': 'handshake', 'label': '握手', 'mode': 'walking'},
     {'id': 'wave', 'label': '挥手', 'mode': 'walking'},
-    {'id': 'kick', 'label': '踢球', 'mode': 'walking'},
+    # 桥端用 Handshake(kHandClose) + WaveHand(kHandClose) 收手，不依赖当前手势。
+    {'id': 'cancel', 'label': '取消动作', 'mode': 'walking'},
+    # kick 曾经登记过，但 K1 在行走模式下 Shoot() 被服务端 501 拒绝，暂时下线。
 )
+
+# Mini Pi 的镜像里没有 ~/action_library 与 ~/audio，机器人控制桥只接受
+# move / state / stop；平台按型号把动作白名单收窄，避免给操作员一个必然失败的
+# “跳舞1”按钮。Mini Hi 及以上型号仍按品牌白名单提供动作。
+_MODEL_ACTIONS = {
+    ('hightorque', 'mini pi'): (),
+}
 
 _CONTROL_ADAPTERS = {
     # Hightorque ROS1 bridge: WASD/QE movement, four FSM state keys and actions.
@@ -97,7 +107,11 @@ def capabilities_for(brand, model):
     brand = canonical_brand(brand)
     if not adapter_supported(brand, model):
         return None
-    return brand_capabilities(brand)
+    capabilities = brand_capabilities(brand)
+    actions = _MODEL_ACTIONS.get((brand, model_key(model)))
+    if actions is not None:
+        capabilities['actions'] = [dict(item) for item in actions]
+    return capabilities
 
 
 def control_supported(brand, model):

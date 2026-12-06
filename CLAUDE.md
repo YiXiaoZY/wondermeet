@@ -49,7 +49,8 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
 | hightorque / Mini Hi、Mini Pi | `wondermeet.hightorque.v1` | `WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN` | `bridge/ros1_ws`（ROS1 Python） |
 | booster / K1 | `wondermeet.booster.v1` | `WONDERMEET_BOOSTER_BRIDGE_TOKEN` | `wondermeet_booster_mqtt`（ROS2 C++） |
 | future_dynamics / X1 | `wondermeet.vlai.v1` | `WONDERMEET_FUTURE_DYNAMICS_BRIDGE_TOKEN` | 机器人机上 Python 包 `wondermeet_vlai_mqtt`（systemd `wondermeet-vlai-mqtt`） |
-| agibot / X2、A3 | `wondermeet.agibot.x2.v1`、`wondermeet.agibot.a3.v1` | `WONDERMEET_AGIBOT_BRIDGE_TOKEN` | 机器人机上的 `robot_mqtt_bridge` |
+| agibot / X2、A3 | `wondermeet.agibot.x2.v1`、`wondermeet.agibot.a3.v1`（兼容 A3 桥旧写法 `wondermeet.zhiyuan.a3.v1`、品牌 `zhiyuan`） | `WONDERMEET_AGIBOT_BRIDGE_TOKEN`（可用 `WONDERMEET_AGIBOT_X2_BRIDGE_TOKEN`、`WONDERMEET_AGIBOT_A3_BRIDGE_TOKEN` 一机一密钥） | 机器人机上的 `robot_mqtt_bridge` |
+| engineai / ZQ | `wondermeet.engineai.v1`（兼容桥端旧写法 `zq-001`） | `WONDERMEET_ENGINEAI_BRIDGE_TOKEN` | 机器人机上桥（从高擎模板改） |
 
 按型号配置的密钥优先于品牌级密钥，未配置时回退 `WONDERMEET_BRIDGE_TOKEN` 或本地库生成的密钥。
 增加型号或兼容旧桥报文时，修改对应的 `brands/<brand>.py`；新增品牌时登记品牌定义，再编写对应的只读桥接包。

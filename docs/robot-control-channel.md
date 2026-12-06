@@ -86,6 +86,11 @@ GET /api/v1/robots/{robot_id}/control
 }
 ```
 
+> 动作白名单按型号收窄：Mini Pi 镜像里没有 `~/action_library` 与 `~/audio`，机器人控制桥只接受
+> `move / state / stop`，因此它的 `capabilities.actions` 是空数组，控制台不渲染动作按钮；
+> Mini Hi / Mini Hi_Plus 仍返回 `dance-1`。群控 `GET /control/group` 里
+> `models[].actions` 同理，前端按当前选中的型号渲染动作按钮。
+
 字段说明：
 
 | 字段 | 含义 |
