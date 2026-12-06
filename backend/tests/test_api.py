@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -802,3 +803,85 @@ def test_engineai_zq_dedicated_token_ingests(client_factory, credentials_factory
             ingest_mqtt(client, topic, signed_mqtt(body(), 'hightorque-token'))
         assert credentials.tokens_for('unitree', 'G1') == ['test-bridge-token']
 
+
+
+# 1x1 baseline JPEG, enough for the SOF dimension parser and a real content-type.
+TINY_JPEG = base64.b64decode(
+    '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////'
+    '2wBDAf//////////////////////////////////////////////////////////////////////////////////////'
+    'wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMB'
+    'AAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgB'
+    'AwEBPwF//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAG'
+    'PwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oADAMBAAIAAwAAABD/xAAUEQEAAAAAAAAAAAAAAAAA'
+    'AAAA/9oACAEDAQE/EB//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/EB//xAAUEAEAAAAAAAAAAAAAAAAAAAAA'
+    '/9oACAEBAAE/EB//2Q=='
+)
+
+
+def camera_robot(client):
+    return create(
+        client, brand='booster', model='K1', number='K1-002', ip='192.168.1.127'
+    ).json()
+
+
+def camera_push(client, robot, frame=TINY_JPEG, **headers):
+    return client.post(
+        f"/api/v1/robots/{robot['number']}/camera/frames",
+        content=frame,
+        headers={
+            'X-Bridge-Token': 'test-bridge-token',
+            'X-Device-Number': robot['number'],
+            'Content-Type': 'image/jpeg',
+            **headers,
+        },
+    )
+
+
+def test_camera_frame_snapshot_and_status(client):
+    robot = camera_robot(client)
+    base = f"/api/v1/robots/{robot['number']}/camera"
+
+    pushed = camera_push(client, robot)
+    assert pushed.status_code == 202, pushed.text
+    assert pushed.json()['sequence'] == 1
+
+    snapshot = client.get(base + '/snapshot')
+    assert snapshot.status_code == 200
+    assert snapshot.headers['content-type'] == 'image/jpeg'
+    assert snapshot.content == TINY_JPEG
+    assert snapshot.headers['x-frame-sequence'] == '1'
+
+    status = client.get(base).json()
+    assert status['available'] is True
+    assert status['width'] == 1 and status['height'] == 1
+    assert status['sequence'] == 1
+    assert status['last_frame_at']
+
+
+def test_camera_rejects_bad_frames(client):
+    robot = camera_robot(client)
+    base = f"/api/v1/robots/{robot['number']}/camera"
+    assert camera_push(client, robot, **{'X-Bridge-Token': 'bad'}).status_code == 401
+    assert camera_push(client, robot, **{'X-Device-Number': 'G1-001'}).status_code == 400
+    assert camera_push(client, robot, **{'Content-Type': 'text/plain'}).status_code == 415
+    assert camera_push(client, robot, frame=b'not a jpeg').status_code == 400
+    oversized = TINY_JPEG + b'\x00' * (1024 * 1024)
+    assert camera_push(client, robot, frame=oversized).status_code == 413
+    assert client.get('/api/v1/robots/K1-999/camera/snapshot').status_code == 404
+
+
+def test_camera_stale_and_rate_limit(client):
+    robot = camera_robot(client)
+    base = f"/api/v1/robots/{robot['number']}/camera"
+    store = client.app.state.frames
+    assert camera_push(client, robot).status_code == 202
+    store.stale_after = 0.01
+    time.sleep(0.02)
+    assert client.get(base + '/snapshot').status_code == 204
+    assert client.get(base).json()['available'] is False
+
+    store.stale_after = 5.0
+    store.max_fps = 1
+    store._arrivals.pop(robot['number'], None)
+    assert camera_push(client, robot).status_code == 202
+    assert camera_push(client, robot).status_code == 429

@@ -11,10 +11,10 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `backend/app/robots/` — 设备登记、状态视图与 SQLite 存储。设备及遥测缓存由同一个存储模块管理，删除和写入使用事务。
 - `backend/app/telemetry/` — MQTT 验签、密钥选择、订阅传输（Python paho 或 C++ 接收进程）、旧 HTTP 采集和遥测路由。共享遥测模型 `Snapshot` 在 `backend/app/snapshots.py`。
 - `backend/app/control/` — 单机接管、群控、能力/动作白名单、会话租约和独立 MQTT 控制发布。
-- `backend/app/cameras.py`、`demo.py`、`web.py` — 摄像头点位、演示数据、健康检查与前端托管。
+- `backend/app/cameras.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
 - `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`。
 - `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`。
-- `docs/` — 控制通道与机器人侧接入文档，见下文「控制协议」。
+- `docs/` — 控制通道、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
 - `bridge/ros2_ws/src/wondermeet_g1_mqtt/` — 宇树 G1 发送节点 + 平台端 `mqtt_receiver_node`。
 - `bridge/ros2_ws/src/wondermeet_booster_mqtt/` — Booster K1 发送节点（只在机器人上编译，依赖厂商 `booster_interface`）。
 - `bridge/ros2_ws/src/unitree_hg/` — 宇树消息覆盖包。

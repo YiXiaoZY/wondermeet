@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock} from 'lucide-vue-next'
+import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock,Video} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api,apiBase} from '../api'
 import type {ControlCommandResult,ControlSession,ControlStatus,Robot} from '../api'
@@ -286,8 +286,27 @@ function bestEffortStopAndRelease(){
   }catch{}
 }
 
+type CameraStatus={available:boolean;last_frame_at:string|null;fps:number;width:number|null;height:number|null;sequence:number}
+const camera=ref<CameraStatus|null>(null),cameraError=ref('')
+let cameraTimer:ReturnType<typeof setInterval>|undefined
+const cameraStreamUrl=computed(()=>`${apiBase()}/api/v1/robots/${encodeURIComponent(props.robot.number)}/camera/stream`)
+async function reloadCamera(){
+  try{
+    camera.value=await api<CameraStatus>(`/robots/${encodeURIComponent(props.robot.number)}/camera`)
+    cameraError.value=''
+  }catch{
+    camera.value=null
+  }
+}
+function onCameraError(){
+  camera.value=null
+  cameraError.value='画面中断，正在重连…'
+}
+
 onMounted(()=>{
   void reloadStatus()
+  void reloadCamera()
+  cameraTimer=setInterval(()=>{void reloadCamera()},5000)
   window.addEventListener('keydown',onKeyDown)
   window.addEventListener('keyup',onKeyUp)
   window.addEventListener('beforeunload',bestEffortStopAndRelease)
@@ -296,6 +315,7 @@ onMounted(()=>{
 
 onUnmounted(()=>{
   cleanupTimers()
+  if(cameraTimer){clearInterval(cameraTimer);cameraTimer=undefined}
   window.removeEventListener('keydown',onKeyDown)
   window.removeEventListener('keyup',onKeyUp)
   window.removeEventListener('beforeunload',bestEffortStopAndRelease)
@@ -369,7 +389,16 @@ onUnmounted(()=>{
             </div>
             <p class="safety-note"><ShieldCheck :size="15"/>急停始终可用，不需要接管会话。</p>
           </section>
-          
+
+          <section class="control-card camera-card">
+            <header><Video :size="20"/><div><h3>前视画面</h3><span>{{camera?.available?`实时 ${camera.fps} fps · ${camera.width}×${camera.height}`:'等待机器人推流'}}</span></div></header>
+            <div class="camera-frame">
+              <img v-if="camera?.available" :src="cameraStreamUrl" alt="机器人前视画面" @error="onCameraError"/>
+              <div v-else class="camera-placeholder"><Video :size="28"/><span>{{cameraError||'摄像头画面未开启'}}</span></div>
+            </div>
+            <p class="camera-note"><ShieldCheck :size="15"/>画面仅用于操作确认，不录像。</p>
+          </section>
+
           <section v-if="actions.length" class="control-card action-card">
             <header>
               <Gamepad2 :size="20"/>
@@ -513,6 +542,11 @@ onUnmounted(()=>{
   opacity:.45;
   cursor:not-allowed;
 }
+.camera-card{grid-column:1/-1}
+.camera-frame{position:relative;margin-top:12px;border-radius:12px;overflow:hidden;background:#0f1a1e;aspect-ratio:544/448;display:flex;align-items:center;justify-content:center}
+.camera-frame img{width:100%;height:100%;object-fit:contain;display:block}
+.camera-placeholder{display:flex;flex-direction:column;align-items:center;gap:8px;color:#8fb0b9;font-size:12px;text-align:center;padding:0 20px}
+.camera-note{display:flex;align-items:center;gap:6px;margin:9px 0 0;font-size:10px;color:var(--muted)}
 @media (max-width:720px){
   .control-grid{grid-template-columns:1fr}
   .dpad{grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px)}

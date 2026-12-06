@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .brands.routes import router as brand_router
-from .cameras import CameraStore, camera_router
+from .cameras import CameraStore, camera_router as venue_camera_router
 from .config import Settings
 from .control.routes import control_router
 from .control.service import ControlService
@@ -20,6 +20,7 @@ from .telemetry.credentials import BridgeCredentials
 from .telemetry.legacy_http import LegacyPoller
 from .telemetry.mqtt import MQTTIngest
 from .telemetry.routes import telemetry_router
+from .video import FrameStore, camera_router as robot_camera_router
 from .web import VERSION, Frontend, health_router
 
 
@@ -43,6 +44,7 @@ def create_app(
         robot_view, mqtt_enabled=settings.mqtt_enabled, control_enabled=settings.control_enabled
     )
     control = ControlService(robots, credentials, settings, view, publisher=control_publisher)
+    frames = FrameStore()
 
     def initialize():
         database.prepare()
@@ -59,6 +61,7 @@ def create_app(
     )
     app.state.mqtt_ingest = ingest
     app.state.control = control
+    app.state.frames = frames
     if settings.allowed_origins:
         app.add_middleware(
             CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'],
@@ -75,6 +78,7 @@ def create_app(
     app.include_router(control_router(control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))
-    app.include_router(camera_router(cameras))
+    app.include_router(venue_camera_router(cameras))
+    app.include_router(robot_camera_router(frames, robots, credentials))
     frontend.install(app)
     return app

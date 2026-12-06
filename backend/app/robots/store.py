@@ -54,6 +54,13 @@ class RobotStore:
             raise RobotNotFound(robot_id)
         return dict(row)
 
+    def get_by_number(self, number: str):
+        with self.database.connect() as db:
+            row = db.execute('SELECT * FROM robots WHERE number=?', (number,)).fetchone()
+        if row is None:
+            raise RobotNotFound(number)
+        return dict(row)
+
     def list(self, brand: str | None):
         with self.database.connect() as db:
             if brand:
