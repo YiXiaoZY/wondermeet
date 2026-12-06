@@ -165,11 +165,11 @@ def test_old_snapshot_invalid_and_faults_override_normal(client):
 
 def test_demo_clear_keeps_real(client):
     create(client)
-    assert client.post('/api/v1/demo').json()['added'] == 4
+    assert client.post('/api/v1/demo').json()['added'] == 3
     assert client.post('/api/v1/demo').json()['added'] == 0
     robots = client.get('/api/v1/robots').json()
-    assert len(robots) == 5
-    assert len([r for r in robots if r['source']=='demo']) == 4
+    assert len(robots) == 4
+    assert len([r for r in robots if r['source']=='demo']) == 3
     assert any(r['health_status']=='warning' for r in robots)
     client.delete('/api/v1/demo')
     assert len(client.get('/api/v1/robots').json()) == 1
@@ -212,7 +212,7 @@ def test_six_brand_catalog_and_registration(client):
         assert result.json()['model'] == model
         if brand['id'] == 'unitree' and model == 'G1':
             assert result.json()['adapter_supported'] is True
-        elif brand['id'] in ('hightorque', 'agibot', 'future_dynamics'):
+        elif brand['id'] in ('hightorque', 'agibot', 'future_dynamics', 'booster'):
             assert result.json()['adapter_supported'] is True
         else:
             assert result.json()['adapter_supported'] is False
@@ -479,6 +479,25 @@ def test_switch_hightorque_model_to_mini_pi_keeps_ingest(client_factory):
         assert (row['model'], row['connection_status'], row['reported_ip']) == ('Mini Pi', 'online', '192.168.1.135')
 
 
+def test_hightorque_mini_pi_battery_temperature_source_ingests(client_factory, database):
+    # Mini Pi 的新桥（robot_mqtt_ws）把电池温度标成 "battery"，平台应按
+    # battery_temperature 归一化后正常入库，而不是整条报文被拒。
+    with client_factory(WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN='hightorque-token') as client:
+        robot = create(client, number='HT-001', brand='hightorque', model='Mini Pi',
+                       ip='192.168.1.131').json()
+        body = {'schema': 'wondermeet.hightorque.v1', 'device_number': 'HT-001',
+                'brand': 'hightorque', 'model': 'Mini Pi',
+                'state': state(temperature=64.3, temperature_source='battery',
+                               battery_temperature=64.3),
+                'source_ip': '192.168.1.131'}
+        assert ingest_mqtt(client, 'wondermeet/robot/HT-001/state', signed_mqtt(body, 'hightorque-token')) is True
+        row = client.get(f"/api/v1/robots/{robot['id']}").json()
+        assert (row['connection_status'], row['temperature']) == ('online', 64.3)
+    with database.connect() as db:
+        snapshot = json.loads(db.execute('SELECT snapshot FROM robots WHERE id=?', (robot['id'],)).fetchone()[0])
+    assert snapshot['temperature_source'] == 'battery_temperature'
+
+
 def test_second_hightorque_robot_ingests_with_same_secret(client_factory):
     with client_factory(WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN='hightorque-token') as client:
         robot = create(client, number='HT-002', brand='hightorque', model='Mini Hi_Plus',
@@ -611,6 +630,57 @@ def test_agibot_a3_gets_its_own_token(client_factory, credentials_factory):
             ingest_mqtt(client, topic, signed_mqtt(body(), 'agibot-token'))
 
 
+def test_agibot_a3_zhiyuan_bridge_payload_ingests(client_factory):
+    """192.168.1.136 的 A3 桥把品牌写成 zhiyuan、schema 写成 wondermeet.zhiyuan.a3.v1，
+    state 只有 battery_1/battery_2 + robot_state + 故障汇总，平台要能收下并折算成通用字段。"""
+    env = dict(WONDERMEET_AGIBOT_A3_BRIDGE_TOKEN='a3-token')
+    with client_factory(**env) as client:
+        robot = create(client, number='A3-001', brand='agibot', model='A3', ip='192.168.1.136').json()
+        assert robot['adapter_supported'] is True
+        assert canonical_brand('zhiyuan') == 'agibot'
+
+        def body(state_overrides=None, **overrides):
+            packs = {
+                'battery_1': {'connected': True, 'charge_percent': 59.0, 'temperature_c': 32.7},
+                'battery_2': {'connected': True, 'charge_percent': 61.0, 'temperature_c': 32.4},
+            }
+            payload_state = {
+                'observed_at': datetime.now(timezone.utc).isoformat(),
+                **packs,
+                'robot_state': '待机',
+                'has_fault': False,
+                'active_fault_count': 0,
+                **(state_overrides or {}),
+            }
+            return {'schema': 'wondermeet.zhiyuan.a3.v1', 'brand': 'zhiyuan', 'model': 'A3',
+                    'device_number': 'A3-001', 'state': payload_state,
+                    'source_ip': '192.168.1.136', **overrides}
+
+        topic = 'wondermeet/robot/A3-001/state'
+        assert ingest_mqtt(client, topic, signed_mqtt(body(), 'a3-token')) is True
+        row = client.get(f"/api/v1/robots/{robot['id']}").json()
+        assert row['connection_status'] == 'online'
+        assert row['battery_percent'] == 59.0       # 双电池取较低的一块
+        assert row['temperature'] == 32.7           # 取较高的电池温度
+        assert row['temperature_source'] == 'battery_or_bms_max'
+        assert row['operating_state'] == '待机'
+        assert row['health_status'] == 'normal'
+        assert row['faults'] == []
+        assert row['adapter'].startswith('智元机器人')   # 无 MQTT 订阅时显示 HTTP 采集的文案
+
+        # has_fault 为真时要落成一条故障，界面才显示「存在故障」
+        assert ingest_mqtt(client, topic, signed_mqtt(
+            body({'has_fault': True, 'active_fault_count': 2}), 'a3-token')) is True
+        faulted = client.get(f"/api/v1/robots/{robot['id']}").json()
+        assert faulted['health_status'] == 'fault'
+        assert faulted['faults'][0]['code'] == 'A3_ACTIVE_FAULT'
+        assert '2 项' in faulted['faults'][0]['message']
+
+        # 品牌/协议名没对上仍然拒收
+        with pytest.raises(ValueError):
+            ingest_mqtt(client, topic, signed_mqtt(body(schema='wondermeet.agibot.x2.v1'), 'a3-token'))
+
+
 def test_future_dynamics_vlai_ingests_with_its_own_token(client_factory, credentials_factory):
     env = dict(WONDERMEET_FUTURE_DYNAMICS_BRIDGE_TOKEN='vlai-token')
     credentials = credentials_factory(**env)
@@ -665,4 +735,70 @@ def test_future_dynamics_vlai_arm_joints_pass_through(client_factory):
         assert row['arms']['right']['leader']['joints'][0] == pytest.approx(0.21)
         assert row['arms']['right']['follower']['fresh'] is True
         assert set(row['arms']['left']) == {'leader', 'follower'}
+
+
+def test_engineai_zq_dedicated_token_ingests(client_factory, credentials_factory):
+    env = dict(WONDERMEET_ENGINEAI_BRIDGE_TOKEN='engineai-token')
+    credentials = credentials_factory(**env)
+    with client_factory(**env) as client:
+        # 众擎 ZQ 的机上桥是从高擎模板改的：schema 写作 'zq-001'、model 写作 'ZQ'，
+        # 平台协议名是 wondermeet.engineai.v1。这些差异都要兼容，否则机器人一直
+        # 在发报文，界面却停在「品牌接口待接入」。
+        robot = create(client, number='ZQ-001', brand='engineai', model='ZQ',
+                       ip='192.168.1.130').json()
+        assert robot['adapter_supported'] is True
+        assert robot['adapter'].startswith('众擎')
+
+        def state_payload(**overrides):
+            return {
+                'observed_at': datetime.now(timezone.utc).isoformat(),
+                'operating_state': 'idle',
+                'current_motion_task': 'idle',
+                'available_transition_motions': ['passive'],
+                'battery_percent': None,
+                'temperature': None,
+                'health_status': 'unknown',
+                'faults': [],
+                'diagnostic_scope': 'EngineAI ROS 2 /motion/motion_state',
+                **overrides,
+            }
+
+        def body(**overrides):
+            return {'schema': 'zq-001', 'brand': 'engineai', 'model': 'ZQ',
+                    'device_number': 'ZQ-001', 'state': state_payload(),
+                    'source_ip': '192.168.1.130', **overrides}
+
+        topic = 'wondermeet/robot/ZQ-001/state'
+        assert ingest_mqtt(client, topic, signed_mqtt(body(), 'engineai-token')) is True
+        row = client.get(f"/api/v1/robots/{robot['id']}").json()
+        assert (row['connection_status'], row['reported_ip']) == ('online', '192.168.1.130')
+        assert row['operating_state'] == 'idle'
+        # 运动任务字段要穿过 Snapshot 存下来，不能被静默丢弃
+        assert row['current_motion_task'] == 'idle'
+        assert row['available_transition_motions'] == ['passive']
+
+        # 平台标准协议名与桥端旧写法同属一个型号族
+        assert schema_for('engineai', 'ZQ') == 'wondermeet.engineai.v1'
+        assert schema_for('engineai', 'PM01') is None
+        assert credentials.token_for('engineai', 'ZQ') == 'engineai-token'
+        assert ingest_mqtt(
+            client, topic,
+            signed_mqtt(body(schema='wondermeet.engineai.v1'), 'engineai-token'),
+        ) is True
+
+        # 通用密钥、别的品牌 schema 都不能放行
+        with pytest.raises(ValueError):
+            ingest_mqtt(client, topic, signed_mqtt(body(), 'test-bridge-token'))
+        with pytest.raises(ValueError):
+            ingest_mqtt(client, topic, signed_mqtt(body(schema='wondermeet.agibot.x2.v1'), 'engineai-token'))
+
+    # 众擎已切到独立令牌：就算 .env 里还留着高擎令牌，也不能再拿它给 ZQ 验签
+    env = dict(WONDERMEET_ENGINEAI_BRIDGE_TOKEN='engineai-token',
+               WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN='hightorque-token')
+    credentials = credentials_factory(**env)
+    assert credentials.tokens_for('engineai', 'ZQ') == ['engineai-token']
+    with client_factory(**env) as client:
+        with pytest.raises(ValueError):
+            ingest_mqtt(client, topic, signed_mqtt(body(), 'hightorque-token'))
+        assert credentials.tokens_for('unitree', 'G1') == ['test-bridge-token']
 

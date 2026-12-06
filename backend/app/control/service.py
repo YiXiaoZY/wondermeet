@@ -224,7 +224,16 @@ class ControlService:
                 else:
                     why = None
                 key = model_key(robot['model'])
-                group = models.setdefault(key, {'model': robot['model'], 'robots': []})
+                group = models.setdefault(key, {
+                    'model': robot['model'],
+                    'robots': [],
+                    # 同一型号的动作白名单可能不同（Mini Pi 没有动作库），群控台按
+                    # 当前选中的型号渲染按钮。
+                    'actions': (
+                        [dict(item) for item in robot_caps['actions']]
+                        if model_supported else []
+                    ),
+                })
                 group['robots'].append({
                     'id': robot['id'],
                     'name': robot['name'],
@@ -304,6 +313,14 @@ class ControlService:
 
         for session in expired:
             self._publish_stop_safely(session)
+
+        # 品牌级白名单只决定“这个品牌有没有控制能力”，动作还要按实际型号收窄：
+        # Mini Pi 镜像里没有动作库，发 dance-1 只会被机器人侧拒绝。
+        model_capabilities = capabilities_for(brand, robots[0]['model'])
+        if command.type == 'action':
+            allowed = {item['id'] for item in model_capabilities.get('actions', [])}
+            if command.action_id not in allowed:
+                raise ControlError(409, '该型号不支持此动作')
 
         group_id = secrets.token_urlsafe(12)
         command_session = f'group-{group_id}'

@@ -275,12 +275,12 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
         'unlock': 'R2 + A',
         'lock': 'L2 + Back',
     }
-    # 只放行有确定 SDK 调用的动作；握手/挥手/起身/踢球之外的先不登记。
+    # 只放行有确定 SDK 调用的动作；kick 在行走模式下被服务端 501 拒绝，已下线。
     assert [item['id'] for item in capabilities['actions']] == [
-        'get-up', 'handshake', 'wave', 'kick',
+        'get-up', 'handshake', 'wave', 'cancel',
     ]
     assert {item['id']: item['mode'] for item in capabilities['actions']} == {
-        'get-up': 'prepare', 'handshake': 'walking', 'wave': 'walking', 'kick': 'walking',
+        'get-up': 'prepare', 'handshake': 'walking', 'wave': 'walking', 'cancel': 'walking',
     }
 
     session_id = client.post(
@@ -600,6 +600,49 @@ def test_group_disabled_returns_503_and_reason(tmp_path, publisher):
             'command': {'type': 'state', 'state': 'stand'},
         })
         assert response.status_code == 503
+
+
+def test_mini_pi_does_not_advertise_actions(client, publisher):
+    robot = make_hightorque(
+        client, number='HQ-003', name='高擎 Mini Pi', model='Mini Pi', ip='192.168.1.132'
+    )
+    ingest(client, number='HQ-003', model='Mini Pi')
+    status = client.get(f"/api/v1/robots/{robot['id']}/control").json()
+    assert status['capabilities']['actions'] == []
+    assert status['capabilities']['states'] == ['stand', 'unlock', 'lock', 'crouch']
+
+    session_id = client.post(
+        f"/api/v1/robots/{robot['id']}/control/takeover", json={}
+    ).json()['session_id']
+    before = len(publisher.messages)
+    response = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'action', 'action_id': 'dance-1',
+    })
+    assert response.status_code == 409
+    assert response.json()['detail'] == '该设备不支持此动作'
+    assert len(publisher.messages) == before
+
+
+def test_group_actions_follow_the_selected_model(client, publisher):
+    robot = make_hightorque(
+        client, number='HQ-003', name='高擎 Mini Pi', model='Mini Pi', ip='192.168.1.132'
+    )
+    ingest(client, number='HQ-003', model='Mini Pi')
+
+    status = client.get('/api/v1/control/group?brand=hightorque').json()
+    model = next(item for item in status['models'] if item['model'] == 'Mini Pi')
+    assert model['actions'] == []
+
+    before = len(publisher.messages)
+    response = client.post('/api/v1/control/group/commands', json={
+        'brand': 'hightorque',
+        'model': 'Mini Pi',
+        'robot_ids': [robot['id']],
+        'command': {'type': 'action', 'action_id': 'dance-1'},
+    })
+    assert response.status_code == 409
+    assert response.json()['detail'] == '该型号不支持此动作'
+    assert len(publisher.messages) == before
 
 
 def test_control_environment_settings(monkeypatch):

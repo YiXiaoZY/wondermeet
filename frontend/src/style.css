@@ -43,3 +43,5 @@
 .arm-empty,.arm-note{font-size:11px;color:#9fadb5;margin:0}
 .arm-note{margin-top:2px}
 @media(max-width:540px){.arm-block{padding:11px 12px}.joint-chip{padding:4px 7px}}
+.detail-metrics.metrics-packs{grid-template-columns:repeat(4,1fr)}
+@media(max-width:540px){.detail-metrics.metrics-packs{grid-template-columns:repeat(2,1fr)}}

@@ -11,7 +11,7 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 |---|---|
 | 单机接管（租约 + 心跳 + 急停）、方向键运动 | 群控（`GroupControl.vue`、`service.group_command` 不动） |
 | 状态键：`stand` / `unlock` / `lock` | 舞蹈（`DanceId` / `WholeBodyDanceId` 不接进白名单） |
-| 4 条已确认可触发的动作（握手/挥手/起身/踢球，见 §4） | `crouch`（K1 的 `LieDown` 是占位实现）、以及其余 7 条待实机确认的动作 |
+| 3 条已确认可触发的动作（起身/握手/挥手）+ 取消动作 `cancel`，见 §4 | `crouch`（K1 的 `LieDown` 是占位实现）、以及其余 7 条待实机确认的动作 |
 | K1 前视摄像头接进后端，控制台可看 | 多路/录像/回放 |
 
 ### 实施进度（2026-12-03）
@@ -65,12 +65,14 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 
 | # | action_id | 名称 | 遥控键 | 前置模式 | 机器人侧调用 | 状态 |
 |---|---|---|---|---|---|---|
-| 1 | `get-up` | 起身 | L2+UP | 阻尼/准备 | `client.GetUp(GetUpVersion::kV2)`；想直接进行走用 `GetUpWithMode(RobotMode::kWalking, kV2)` | 已登记 |
+| 1 | `get-up` | 起身（进入行走） | L2+UP | 阻尼/准备 | `client.GetUp(GetUpVersion::kV2)`；想直接进行走用 `GetUpWithMode(RobotMode::kWalking, kV2)` | 已登记 |
 | 2 | `handshake` | 握手 | A | 行走 | `client.Handshake(HandAction::kHandOpen)`（`kHandshake=2015`） | 已登记 |
 | 3 | `wave` | 挥手 | B | 行走 | `client.WaveHand(HandAction::kHandOpen)`（`kWaveHand=2005`） | 已登记 |
-| 4 | `kick` | 踢球 | L2+X | 行走 | `client.Shoot()`（`kShoot=2024`，configured shooting motion） | 已登记 |
+| 4 | `cancel` | 取消动作 | — | 行走 | `client.Handshake(HandAction::kHandClose)` + `WaveHand(HandAction::kHandClose)` | 已登记 |
 
-每条动作带一个 `mode` 字段（`prepare` / `walking`），由后端给，前端据此把按钮分成两组；
+`kick`（踢球，L2+X，`client.Shoot()`）原先登记过：实测 K1 在行走模式下调用被服务端 501 拒绝，已从白名单移除，等确认可用的足球接口再考虑。
+
+每条动作带一个 `mode` 字段（`prepare` / `walking`），它表示**这个动作在哪个模式下可用**（前端据此分组），不是执行后的目标状态；
 机器人侧执行前先 `GetStatus()` 校验当前模式，不满足就拒绝并记日志，**不自动切模式**。
 
 其余 7 条**暂不登记**（没办法确认怎么触发，先不上按钮）：
@@ -184,10 +186,10 @@ BOOSTER_STATES = ('lock', 'stand', 'unlock')  # 顺序即按钮顺序：阻尼 �
 BOOSTER_STATE_LABELS = {'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式'}
 BOOSTER_STATE_KEYS = {'stand': 'L2 + Start', 'unlock': 'R2 + A', 'lock': 'L2 + Back'}
 BOOSTER_ACTION_SPECS = (
-    {'id': 'get-up', 'label': '起身', 'mode': 'prepare'},
+    {'id': 'get-up', 'label': '起身（进入行走）', 'mode': 'prepare'},
     {'id': 'handshake', 'label': '握手', 'mode': 'walking'},
     {'id': 'wave', 'label': '挥手', 'mode': 'walking'},
-    {'id': 'kick', 'label': '踢球', 'mode': 'walking'},
+    {'id': 'cancel', 'label': '取消动作', 'mode': 'walking'},
 )
 # _CONTROL_ADAPTERS['booster'] = {'move': True, 'rotate': True, 'states': BOOSTER_STATES,
 #                                 'state_labels': BOOSTER_STATE_LABELS, 'state_keys': BOOSTER_STATE_KEYS,
@@ -225,7 +227,7 @@ BOOSTER_ACTION_SPECS = (
 |---|---|---|
 | P0 | 控制桥骨架（连接/验签/move/零速看门狗/stop）——平台侧能力条目与前端**已完成** | 控制台推着 K1 走，松手停 |
 | P1 | `stand`/`unlock`/`lock` + `get-up`（平台侧已就绪，只差桥） | 起身→行走→锁定闭环 |
-| P2 | `handshake`/`wave`/`kick` + 摄像头整链（推帧→快照→MJPEG→前端） | 控制台看到 K1 视角并挥手 |
+| P2 | `handshake`/`wave`/`cancel` + 摄像头整链（推帧→快照→MJPEG→前端） | 控制台看到 K1 视角并挥手 |
 | P3 | `ball-look`/`ball-chase`/`power-kick`（实机确认足球行为接口后再登记） | 盯球/追球可复现 |
 | P4 | `siuuu`/`chest-hug`/`point-sky`/`cradle`（抓包确认后登记）+ 控制回执 | 剩下 4 条能点 |
 
