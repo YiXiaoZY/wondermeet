@@ -8,6 +8,7 @@ and are not involved here.
 
 import asyncio
 import hmac
+import os
 import threading
 import time
 from collections import deque
@@ -20,7 +21,18 @@ from fastapi.responses import Response, StreamingResponse
 STALE_AFTER_SECONDS = 5.0
 MAX_FRAME_BYTES = 1024 * 1024
 MAX_FPS = 30
-STREAM_FPS = 10
+
+
+def _env_int(name: str, default: int) -> int:
+    """Read an int from the environment, falling back instead of crashing at import."""
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# MJPEG 推送频率，可用 WONDERMEET_STREAM_FPS 调；夹在 1..MAX_FPS，坏值退回 20。
+STREAM_FPS = max(1, min(MAX_FPS, _env_int('WONDERMEET_STREAM_FPS', 20)))
 STREAM_BOUNDARY = b'frame'
 
 

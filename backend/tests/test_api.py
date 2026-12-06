@@ -885,3 +885,17 @@ def test_camera_stale_and_rate_limit(client):
     store._arrivals.pop(robot['number'], None)
     assert camera_push(client, robot).status_code == 202
     assert camera_push(client, robot).status_code == 429
+
+def test_stream_fps_env_override(monkeypatch):
+    """WONDERMEET_STREAM_FPS 调整 MJPEG 推送帧率，越界夹紧、坏值退回默认 20。"""
+    import importlib
+
+    from backend.app import video
+
+    try:
+        for value, expected in (('12', 12), ('999', video.MAX_FPS), ('0', 1), ('abc', 20)):
+            monkeypatch.setenv('WONDERMEET_STREAM_FPS', value)
+            assert importlib.reload(video).STREAM_FPS == expected
+    finally:
+        monkeypatch.delenv('WONDERMEET_STREAM_FPS', raising=False)
+        assert importlib.reload(video).STREAM_FPS == 20
