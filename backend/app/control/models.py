@@ -6,7 +6,8 @@ from .capabilities import MOVE_DIRECTIONS, ROBOT_STATES
 
 
 Direction = Literal['forward', 'backward', 'left', 'right', 'turn_left', 'turn_right']
-RobotState = Literal['stand', 'unlock', 'lock', 'crouch']
+# soccer 目前只有 Booster K1 提供；其它品牌的能力里没有它，服务端会按白名单拒绝。
+RobotState = Literal['stand', 'unlock', 'lock', 'crouch', 'soccer']
 
 
 class TakeoverRequest(BaseModel):
@@ -32,10 +33,13 @@ class CommandRequest(BaseModel):
     """A single command. Movement is always sent at the robot's default speed."""
 
     session_id: str = Field(min_length=8, max_length=64)
-    action: Literal['move', 'stop', 'state', 'action']
+    action: Literal['move', 'stop', 'state', 'action', 'head']
     direction: Direction | None = None
     state: RobotState | None = None
     action_id: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_-]{0,31}$')
+    # 头部俯仰，弧度、绝对角度：负=抬头、正=低头。限位来自 K1 的 robot_config.yaml
+    # （Head_pitch），桥端越界会夹紧，平台这层提前拒绝更直白。
+    pitch: float | None = None
     speed: Literal['default'] = 'default'
 
     @model_validator(mode='after')
@@ -53,6 +57,15 @@ class CommandRequest(BaseModel):
             raise ValueError('只有动作指令可以带 action_id')
         if self.action == 'stop' and (self.direction is not None or self.state is not None):
             raise ValueError('停止指令不接受方向或状态')
+        if self.action == 'head':
+            if self.pitch is None:
+                raise ValueError('头部指令需要 pitch')
+            if not -0.2967 <= self.pitch <= 0.7505:
+                raise ValueError('头部角度超出范围')
+            if self.direction is not None or self.state is not None:
+                raise ValueError('头部指令不接受方向或状态')
+        elif self.pitch is not None:
+            raise ValueError('只有头部指令可以带 pitch')
         if self.action == 'move' and self.state is not None:
             raise ValueError('移动指令不接受状态')
         if self.action == 'state' and self.direction is not None:

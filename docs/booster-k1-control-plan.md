@@ -1,7 +1,7 @@
 # Booster K1 接管控制 + 摄像头接入方案
 
-本文只做设计，不改代码。范围已按最新要求收窄：**只做单机接管，不做群控、不做舞蹈**；
-遥控器白名单共 11 条，其中 4 条有确定的 SDK 调用，先只登记这 4 条；额外新增 K1 摄像头接入后端。
+范围按最新要求收窄：**只做单机接管，不做群控、不做舞蹈**；遥控器白名单共 11 条，其中 6 条
+有确定的 SDK 调用（含足球模式下的踢球 / 大力踢球），先只登记这 6 条；额外新增 K1 摄像头接入后端。
 SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loco_client.hpp`、
 `b1_api_const.hpp`、`camera/camera_client.hpp`、`vision/vision_client.hpp`）。
 
@@ -10,8 +10,8 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 | 做 | 不做 |
 |---|---|
 | 单机接管（租约 + 心跳 + 急停）、方向键运动 | 群控（`GroupControl.vue`、`service.group_command` 不动） |
-| 状态键：`stand` / `unlock` / `lock` | 舞蹈（`DanceId` / `WholeBodyDanceId` 不接进白名单） |
-| 3 条已确认可触发的动作（起身/握手/挥手）+ 取消动作 `cancel`，见 §4 | `crouch`（K1 的 `LieDown` 是占位实现）、以及其余 7 条待实机确认的动作 |
+| 状态键：`stand` / `unlock` / `lock` / `soccer` | 舞蹈（`DanceId` / `WholeBodyDanceId` 不接进白名单） |
+| 6 条已确认可触发的动作（起身/握手/挥手/取消动作/踢球/大力踢球），见 §4 | `crouch`（K1 的 `LieDown` 是占位实现）、以及其余 5 条待实机确认的动作 |
 | K1 前视摄像头接进后端，控制台可看 | 多路/录像/回放 |
 
 ### 实施进度（2026-12-03）
@@ -19,9 +19,10 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 - [x] 能力白名单：`backend/app/control/capabilities.py` 增加 booster 适配器（3 状态 + 4 动作 + 状态标签 + 遥控器按键提示 `state_keys`）
 - [x] 前端控制台：状态键按品牌文案显示并在按钮下方标出遥控器按键（L2 + Start / R2 + A / L2 + Back，其他品牌没有就不显示）、动作按「准备模式 / 行走模式」分组、移动提示随状态变化
 - [x] 测试：`backend/tests/test_control.py::test_booster_k1_capabilities_match_the_confirmed_actions`
-- [ ] 机器人侧控制桥 `wondermeet_booster_control`（机器人不在场，未动工）
-- [ ] 摄像头链路（`backend/app/video.py` + 机器人推帧进程）
-- [ ] 其余 7 条动作（需实机抓包确认）
+- [x] 机器人侧控制桥 `wondermeet_booster_control`（2026-12-07 实测通过：状态 `soccer`、动作 `kick` / `power-kick`）
+- [x] 头部俯仰 `head`（4 状态之外的首类指令，见 §4.2）
+- [x] 摄像头链路（`backend/app/video.py` + 机器人推帧进程）
+- [ ] 其余 5 条动作（盯球/追球/Siuuu/抱胸/指天/摇篮里剩下的几条，需实机抓包确认）
 
 ## 2. 总链路
 
@@ -34,15 +35,16 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 两条链路互相独立：控制走 MQTT（已验证的签名信封），视频走 HTTP 推帧（MQTT 不适合大块视频数据）。
 遥测桥 `wondermeet_booster_mqtt` 保持只读、不改动。
 
-## 3. 状态键：三个 RobotMode（遥控器已确认）
+## 3. 状态键：四个 RobotMode（遥控器已确认）
 
-遥控器上 K1 只有三个模式键，平台侧一一对应，不做别的花活：
+遥控器上 K1 有四个模式键，平台侧一一对应，不做别的花活：
 
 | 平台状态 | 控制台文案 | 遥控器 | 机器人侧调用 |
 |---|---|---|---|
 | `lock` | 阻尼模式 | L2 + Back | `client.ChangeMode(RobotMode::kDamping)` |
 | `stand` | 准备模式 | L2 + Start | `client.ChangeMode(RobotMode::kPrepare)` |
 | `unlock` | 行走模式 | R2 + A（**必须先在准备模式**） | `client.ChangeMode(RobotMode::kWalking)`；要跟遥控器一样固定成拟人步态，再补一句 `client.SwitchGait(GaitType::kWholeBodyHumanlikeGait)` |
+| `soccer` | 足球模式 | 行走中 LT + A | `client.ChangeMode(RobotMode::kSoccer)`，等模式真正生效再 ack（最多 12 s）；从足球回行走仍用 `unlock` |
 
 要点：
 
@@ -53,13 +55,15 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
   不阻断切模式（默认步态可能已经是拟人步态，见待实机确认项）。`GaitType` 可选
   `kWholeBodyHumanlikeGait` / `kHalfBodyHumanlikeGait` / `kHalfBodyHumanlikeGaitV2` / `kWholeBodyHumanlikeGaitV2`。
 - 没有 `crouch`：K1 的 `LieDown()` 会「返回成功但执行零位轨迹」（见 §4 警告），不登记。
-- 三档强弱关系：阻尼（软趴趴但会倒）→ 准备（双足站住，能起身/握手前的稳态）→ 行走（能动）。
+- 足球模式是行走模式的下游：桥端只允许从 `kWalking` 进、回行走也走 `unlock`。切换实测 1–3 s，
+  ack 最多等 12 s，前端点了按钮会短暂转圈，属正常。
+- 四档强弱关系：阻尼（软趴趴但会倒）→ 准备（双足站住，能起身/握手前的稳态）→ 行走（能动）→ 足球。
   控制台按钮就按这个顺序排（`BOOSTER_STATES` 的顺序即按钮顺序），文案写全成「阻尼模式 / 准备模式 /
   行走模式」，遥控器按键作为提示下发（`state_keys`）显示在按钮下方，操作员一眼能对上手里的遥控器。
 - 移动键盘：方向键按钮改成「W 前进 / A 左移 / S 后退 / D 右移」，和「Q 左转 / E 右转」一致；
   这是通用控制台改动，所有品牌都一样。
 
-## 4. 动作白名单（先登记 4 条）
+## 4. 动作白名单（先登记 6 条）
 
 平台侧 ID 必须符合 `^[a-z][a-z0-9_-]{0,31}$`（`backend/app/control/models.py` 的正则）。
 
@@ -69,19 +73,21 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 | 2 | `handshake` | 握手 | A | 行走 | `client.Handshake(HandAction::kHandOpen)`（`kHandshake=2015`） | 已登记 |
 | 3 | `wave` | 挥手 | B | 行走 | `client.WaveHand(HandAction::kHandOpen)`（`kWaveHand=2005`） | 已登记 |
 | 4 | `cancel` | 取消动作 | — | 行走 | `client.Handshake(HandAction::kHandClose)` + `WaveHand(HandAction::kHandClose)` | 已登记 |
+| 5 | `kick` | 踢球 | L2+X | 足球 | 桥端喂 0.4 s 合成球目标 → `VisualKick(true, kV1)` → 再喂 3.5 s → 关闭 | 已登记（2026-12-07 实测） |
+| 6 | `power-kick` | 大力踢球 | L2+Y | 足球 | 同 `kick`，功率 1.0（`kick` 为 0.5） | 已登记（2026-12-07 实测） |
 
-`kick`（踢球，L2+X，`client.Shoot()`）原先登记过：实测 K1 在行走模式下调用被服务端 501 拒绝，已从白名单移除，等确认可用的足球接口再考虑。
+`kick` 早先在行走模式下登记过，实测 `Shoot()` 被服务端 501 拒绝；现在改为足球模式下由桥端驱动
+`VisualKick` 实现，**不需要相机真的看到球**，机器人摆一次腿后站稳。
 
 每条动作带一个 `mode` 字段（`prepare` / `walking`），它表示**这个动作在哪个模式下可用**（前端据此分组），不是执行后的目标状态；
 机器人侧执行前先 `GetStatus()` 校验当前模式，不满足就拒绝并记日志，**不自动切模式**。
 
-其余 7 条**暂不登记**（没办法确认怎么触发，先不上按钮）：
+其余 5 条**暂不登记**（没办法确认怎么触发，先不上按钮）：
 
 | action_id | 名称 | 遥控键 | 卡在哪 |
 |---|---|---|---|
-| `ball-look` | 盯球 | L2+A | SDK 没有盯球 RPC；要么靠 `kSoccer` 模式内置行为，要么自研视觉闭环 |
+| `ball-look` | 盯球 | L2+A | SDK 没有盯球 RPC；足球模式（`kSoccer`）内置行为是否已包含盯球，需实机确认 |
 | `ball-chase` | 追球 | L2+B | 同上 |
-| `power-kick` | 大力踢球 | L2+Y | `VisualKick(true, kV2)` 要在足球控制器 12 内才生效，模式前提没实测 |
 | `siuuu` | Siuuu | L+Y | `LocoApiId` / `DanceId` / `WholeBodyDanceId` 都没有对应项 |
 | `chest-hug` | 抱胸 | L+B | 同上；`HandOnChestGreeting()` 是 T2 专属，K1 直接拒绝 |
 | `point-sky` | 指天 | L+UP | 同上 |
@@ -91,11 +97,41 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 
 ### 4.1 动作前置约束
 
-- 只有 `get-up` 在阻尼/准备模式可用，其余三条都要求行走模式（`kWalking`）；以后补的足球类动作还要 `kSoccer`。
+- `get-up` 在阻尼/准备模式可用；握手/挥手/取消动作要求行走模式（`kWalking`）；踢球/大力踢球要求足球模式（`kSoccer`）。
+- 足球模式边界（桥端已实现）：`move()` 只放行 `kWalking`，所以在足球模式里点方向键会返回
+  `state_not_allowed: move requires kWalking`；要放开得把桥里 `move()` 的判断扩到 `{2, 4}` 并确认
+  `kSoccer` 下的速度安全（现有限幅 vx 0.30 / vy 0.20 / vyaw 0.50）。两次踢球动作之间有 3 s 冷却（喂球窗口 3.5 s 要盖住体控从 V2 切到 V1 的约 1.2 s），
+  连点会返回 `action_cooldown`；机器人缺足球 agent 库时返回 `kick_unavailable`（桥已用 `LD_LIBRARY_PATH`
+  指向 `/opt/booster/booster_agent_data/data/agents/extract/com.boosterobotics.soccer/agent/brain/lib`）。
 - 机器人侧用 `GetStatus()` 的 `current_mode_` / `current_body_control_` 做门禁，不满足直接拒绝并记日志；
   **不要自动改模式**——遥控器上也是人自己先按 UP 起身。
 - 平台侧白名单只存 id + 中文标签，不存模式；前端按「站立时可用」/「行走时可用」分组展示一行提示即可
-  （`RobotControl.vue:355` 是按 `capabilities.actions` 平铺渲染的，11 个按钮需要换成两列网格 + 分组标题）。
+  （控制台已按 `mode` 分成「准备 / 阻尼模式下」「行走模式下」「足球模式下」三组，加动作只改后端）。
+
+### 4.2 头部俯仰（`head`）
+
+K1 的头是独立俯仰关节，与移动/动作正交，所以做成第四种 `action`（不是状态、不是动作白名单条目）：
+
+| 字段 | 值 |
+|---|---|
+| 指令 | `action: "head"`，参数 `pitch`（弧度，绝对角度） |
+| 方向 | 负 = 抬头，正 = 低头 |
+| 范围 | `[-0.2967, 0.7505]`（K1 `robot_config.yaml` 的 `Head_pitch` 限位；桥端越界会夹紧，平台这层提前 422） |
+| 前置 | 非阻尼模式（准备/行走/足球都行），且必须在接管会话里 |
+| TTL | 5 s（一次最大 3 s 的转头动作要能跑完） |
+| 机器人侧 | 读 `/joint_states` 当前头姿 → 按时长折算（约 0.5 rad/s，夹 400–3000 ms）→ `RotateHeadWithTime(pitch, yaw, duration_ms)`，yaw 保持当前值，到位才回 ack |
+| 能力位 | `capabilities.head`（只有 booster 为 true），前端据此显示滑条；其它品牌服务端直接 409 |
+
+平台侧改动（已落地）：
+
+- `backend/app/control/models.py`：`action` 字面量加 `head`，`pitch: float | None`，
+  校验「head 必须带 pitch / 超出限位 / 只有 head 能带 pitch」。
+- `backend/app/control/service.py`：`command()` 里 `capabilities['head']` 不成立返回 409「该设备不支持头部控制」；
+  `_publish(..., pitch=None)` 与 TTL 表加 `'head': 5.0`，命令体写 `command['pitch']`。
+- `backend/app/control/capabilities.py`：booster 适配器加 `'head': True`，无适配器/其它品牌为 `False`。
+- `frontend/src/components/RobotControl.vue`：抬头 / 回正 / 低头三个按钮 + 滑条（拖动节流 150 ms，
+  松手再发一次），角度按度显示；`capabilities.head` 不成立时不渲染整块。
+- 测试：`test_control.py` 覆盖 head 发布（payload 带 pitch）、越界/缺参/挂错指令 422、高擎 409。
 
 ## 5. `siuuu` / `chest-hug` / `point-sky` / `cradle` 怎么落地
 
@@ -113,7 +149,7 @@ SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loc
 4. **兜底**：以上都拿不到就请 Booster 补一个 RPC id，平台侧白名单先占位，机器人侧遇未实现返回
    `unsupported` 并在日志里明确写出来（**不要假装成功**）。
 
-这四条不阻塞 §6 的摄像头和其它 7 条动作，可以并行。
+这四条不阻塞 §6 的摄像头和其它 5 条动作，可以并行。
 
 ## 6. 摄像头接入
 

@@ -58,11 +58,13 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
 ## 控制协议（平台 → 机器人）
 
 控制功能默认关闭，`.env` 设 `WONDERMEET_CONTROL_ENABLED=1` 后重启；单机租约默认 15 s，可用
-`WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。当前只给高擎 Mini Hi/Pi 登记了控制能力。
+`WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。当前给高擎 Mini Hi/Pi 与 Booster K1 登记了控制能力。
 
 - HTTP：`GET /api/v1/robots/{id}/control`，`POST .../control/takeover`、`/heartbeat`、`/commands`、`/stop`、`/release`。群控：`GET /api/v1/control/group?brand=hightorque`、`POST /api/v1/control/group/commands`。
 - 控制话题 `wondermeet/robot/<device_number>/control`，QoS 1、不保留；外层信封与遥测相同，内层 `schema=wondermeet.control.v1`，`command` 含 `session_id`、`sequence`、`action`（`move|state|stop|action`）、`issued_at`、`expires_at` 及 `direction|state|action_id`。
-- TTL：move 0.8 s、state 30 s、stop 5 s、action 10 s；`stop` 优先。状态为 `stand/unlock/lock/crouch`，动作白名单在 `backend/app/control/capabilities.py`，目前高擎只有 `dance-1/跳舞1`。
+- TTL：move 0.8 s、state 30 s、stop 5 s、action 10 s；`stop` 优先。状态为 `stand/unlock/lock/crouch`
+  （K1 另有 `soccer`），动作白名单在 `backend/app/control/capabilities.py`：高擎 `dance-1/跳舞1`；
+  K1 `get-up/handshake/wave/cancel/kick/power-kick`，其中 `kick/power-kick` 只在足球模式下可用。
 - 单机接管单会话、带心跳；群控不建租约，一次预检全部通过后逐台发布，`session_id` 以 `group-` 开头，结果只表示平台已发布，不代表机器人已执行。群控支持统一四状态、动作白名单和左转/右转；左转/右转按住发 `move`、松开发 `stop`，不需要二次确认，前后左右运动仍只在单机控制台。
 - 机器人侧必须由独立控制桥订阅 `.../control`、验签并执行；`bridge/ros1_ws` 仍是只读遥测桥，不包含控制订阅。接口细节见 `docs/robot-control-channel.md`，机器人侧动作接入见 `docs/robot-side-action-requirements.md`。
 

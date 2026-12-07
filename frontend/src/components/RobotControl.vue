@@ -1,13 +1,13 @@
 ﻿<script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock,Video} from 'lucide-vue-next'
+import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Goal,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock,Video} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api,apiBase} from '../api'
 import type {ControlCommandResult,ControlSession,ControlStatus,Robot} from '../api'
 
 type Direction='forward'|'backward'|'left'|'right'|'turn_left'|'turn_right'
-type RobotState='stand'|'unlock'|'lock'|'crouch'
+type RobotState='stand'|'unlock'|'lock'|'crouch'|'soccer'
 
 const props=defineProps<{robot:Robot}>()
 const emit=defineEmits<{(e:'close'):void}>()
@@ -25,7 +25,10 @@ const actions=computed(()=>status.value?.capabilities?.actions??[])
 // Actions are grouped by the robot mode they need: K1 can only get up while
 // damped/prepared, everything else expects walking mode.
 const prepareActions=computed(()=>actions.value.filter(item=>item.mode==='prepare'))
-const walkingActions=computed(()=>actions.value.filter(item=>item.mode!=='prepare'))
+// 动作按所需模式分组：准备 / 行走 / 足球。用 === 'walking' 而不是 !=='prepare'，
+// 否则足球动作会混进「行走模式下」。
+const walkingActions=computed(()=>actions.value.filter(item=>item.mode==='walking'))
+const soccerActions=computed(()=>actions.value.filter(item=>item.mode==='soccer'))
 const sendingAction=ref(false)
 function actionLabel(id:string){
   return actions.value.find(item=>item.id===id)?.label??id
@@ -43,9 +46,9 @@ const stateClass=computed(()=>session.value?(status.value?.enabled?'is-live':'is
 const moveBusy=computed(()=>!session.value||!status.value?.enabled)
 
 const directionLabels:Record<Direction,string>={forward:'前进',backward:'后退',left:'左移',right:'右移',turn_left:'左转',turn_right:'右转'}
-const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下'}
+const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式'}
 // 图标跟着状态走：后端决定有哪些状态和顺序，这里只负责画。
-const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown}
+const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal}
 const keyMap:Record<string,Direction>={w:'forward',s:'backward',a:'left',d:'right',q:'turn_left',e:'turn_right'}
 
 function operatorName(){return (localStorage.getItem('wm-user')||'本机操作员').trim().slice(0,32)}
@@ -120,7 +123,7 @@ async function takeover(){
   }finally{busy.value=false}
 }
 
-async function sendCommand(action:'move'|'stop'|'state'|'action',payload:{direction?:Direction;state?:RobotState;action_id?:string}={}){
+async function sendCommand(action:'move'|'stop'|'state'|'action'|'head',payload:{direction?:Direction;state?:RobotState;action_id?:string;pitch?:number}={}){
   const current=session.value
   if(!current)throw new Error('接管会话已结束')
   return api<ControlCommandResult>(`/robots/${props.robot.id}/control/commands`,{method:'POST',body:JSON.stringify({session_id:current.session_id,action,...payload})})
@@ -218,6 +221,32 @@ async function sendAction(actionId:string){
   }finally{
     sendingAction.value=false
   }
+}
+
+// 头部俯仰：弧度，负=抬头、正=低头；限位与桥端一致（K1 robot_config.yaml 的 Head_pitch）。
+const headPitch=ref(0)
+const sendingHead=ref(false)
+const headMin=-0.2967,headMax=0.7505
+let headTimer:ReturnType<typeof setTimeout>|undefined
+
+async function sendHead(pitch:number){
+  if(!session.value||!status.value?.enabled)return
+  sendingHead.value=true;error.value=''
+  try{
+    const clamped=Math.max(headMin,Math.min(headMax,pitch))
+    await sendCommand('head',{pitch:clamped})
+    headPitch.value=clamped
+    hint.value=`头部角度：${Math.round(clamped*180/Math.PI)}°（负=抬头）`
+  }catch(e){failCommand(e)}
+  finally{sendingHead.value=false}
+}
+
+// 滑条拖动时节流 150ms，避免每一帧都发一条 MQTT 指令。
+function onHeadInput(event:Event){
+  const value=Number((event.target as HTMLInputElement).value)
+  headPitch.value=value
+  clearTimeout(headTimer)
+  headTimer=setTimeout(()=>{void sendHead(value)},150)
 }
 
 async function emergencyStop(){
@@ -440,6 +469,63 @@ onUnmounted(()=>{
               </div>
             </div>
 
+            <div v-if="soccerActions.length" class="action-group">
+              <p class="action-group-title">足球模式下（先切足球模式）</p>
+              <div class="action-grid">
+                <button
+                  v-for="item in soccerActions"
+                  :key="item.id"
+                  class="action-button"
+                  :disabled="!session||sendingAction||!status?.enabled"
+                  :aria-label="`执行动作：${item.label}`"
+                  @click="sendAction(item.id)"
+                >
+                  <Goal :size="18"/><span>{{item.label}}</span>
+                </button>
+              </div>
+            </div>
+
+            <div v-if="capabilities?.head" class="head-control">
+              <p class="action-group-title">头部俯仰（负=抬头，正=低头）</p>
+              <div class="head-buttons">
+                <button
+                  class="action-button"
+                  :disabled="sendingHead||!session||!status?.enabled"
+                  @click="sendHead(-0.25)"
+                >
+                  <ArrowUp :size="18"/><span>抬头</span>
+                </button>
+                <button
+                  class="action-button"
+                  :disabled="sendingHead||!session||!status?.enabled"
+                  @click="sendHead(0)"
+                >
+                  <RotateCcw :size="18"/><span>回正</span>
+                </button>
+                <button
+                  class="action-button"
+                  :disabled="sendingHead||!session||!status?.enabled"
+                  @click="sendHead(0.65)"
+                >
+                  <ArrowDown :size="18"/><span>低头</span>
+                </button>
+              </div>
+              <div class="head-slider">
+                <input
+                  type="range"
+                  :min="headMin"
+                  :max="headMax"
+                  step="0.01"
+                  :value="headPitch"
+                  :disabled="sendingHead||!session||!status?.enabled"
+                  aria-label="头部俯仰角度"
+                  @input="onHeadInput"
+                >
+                <span class="head-angle">{{Math.round(headPitch*180/Math.PI)}}°</span>
+              </div>
+              <p class="movement-note"><RotateCw :size="15"/>阻尼模式下头部会被拒绝：先切到准备或行走模式。</p>
+            </div>
+
             <p class="movement-note">
               <Gamepad2 :size="15"/>
               动作不会替机器人切模式：先按上面的状态键进入对应模式，再点动作。
@@ -510,6 +596,11 @@ onUnmounted(()=>{
 .control-hint{margin:0;padding:9px 12px;border-radius:11px;background:#f2fbf8;color:#187a67;font-size:12px}
 .action-card{grid-column:1/-1}
 .action-group{margin-top:16px}
+.head-control{margin-top:16px}
+.head-buttons{display:flex;gap:8px}
+.head-slider{display:flex;align-items:center;gap:10px;margin-top:10px}
+.head-slider input[type=range]{flex:1;accent-color:#12a48c}
+.head-angle{min-width:46px;text-align:right;font-size:12px;color:#5b6b7c}
 .action-group-title{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em}
 .action-grid{
   display:grid;

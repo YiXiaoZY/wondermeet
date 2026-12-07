@@ -18,19 +18,25 @@ ROBOT_STATES = ('stand', 'unlock', 'lock', 'crouch')
 ACTION_SPECS = (
     {'id': 'dance-1', 'label': '跳舞1'},
 )
-# K1 has no waists and no supported lie-down; its state keys are 准备 / 行走 / 阻尼,
-# which map to Booster's RobotMode instead of a Hightorque FSM code. ``mode`` tells
-# the console which state the action needs, so the buttons can be grouped.
-# 顺序即控制台按钮顺序，按遥控器的升级顺序排：阻尼 → 准备 → 行走模式。
-BOOSTER_STATES = ('lock', 'stand', 'unlock')
-BOOSTER_STATE_LABELS = {'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式'}
-# 遥控器上的对应按键（用户确认）：L2 + Back 阻尼 / L2 + Start 准备 / R2 + A 行走。
-# 只用于在控制台按钮上提示操作员，平台不理解按键本身，也不做模式互锁——K1 的
-# 行走模式要求先进入准备模式，这一点交给控制桥的 RobotMode 状态机兜底。
+# K1 has no waists and no supported lie-down; its state keys map to Booster's
+# RobotMode instead of a Hightorque FSM code. ``mode`` tells the console which
+# state an action needs, so the buttons can be grouped.
+# 顺序即控制台按钮顺序，按遥控器的升级顺序排：阻尼 → 准备 → 行走 → 足球。
+BOOSTER_STATES = ('lock', 'stand', 'unlock', 'soccer')
+BOOSTER_STATE_LABELS = {
+    'lock': '阻尼模式',
+    'stand': '准备模式',
+    'unlock': '行走模式',
+    'soccer': '足球模式',
+}
+# 遥控器上的对应按键（用户确认）：L2 + Back 阻尼 / L2 + Start 准备 / R2 + A 行走 /
+# 行走中 LT + A 切足球模式。只用于在控制台按钮上提示操作员，平台不理解按键本身，
+# 也不做模式互锁——模式切换的合法性交给控制桥的 RobotMode 状态机兜底。
 BOOSTER_STATE_KEYS = {
     'stand': 'L2 + Start',
     'unlock': 'R2 + A',
     'lock': 'L2 + Back',
+    'soccer': 'LT + A',
 }
 BOOSTER_ACTION_SPECS = (
     # 起身本身在准备模式触发，进入行走是执行结果，不是前置条件，所以 mode 仍是 prepare。
@@ -39,7 +45,11 @@ BOOSTER_ACTION_SPECS = (
     {'id': 'wave', 'label': '挥手', 'mode': 'walking'},
     # 桥端用 Handshake(kHandClose) + WaveHand(kHandClose) 收手，不依赖当前手势。
     {'id': 'cancel', 'label': '取消动作', 'mode': 'walking'},
-    # kick 曾经登记过，但 K1 在行走模式下 Shoot() 被服务端 501 拒绝，暂时下线。
+    # 踢球类只在足球模式触发：行走模式下服务端对 Shoot() 返回 501。桥端在足球模式
+    # 先喂 0.4 s 合成球目标、再开 VisualKick V1、再喂 3.5 s 后关闭（这段要盖住
+    # 体控从 V2 切 V1 的约 1.2 s），所以不需要相机真的看到球；两次动作之间 3 s 冷却。
+    {'id': 'kick', 'label': '踢球', 'mode': 'soccer'},
+    {'id': 'power-kick', 'label': '大力踢球', 'mode': 'soccer'},
 )
 
 # Mini Pi 的镜像里没有 ~/action_library 与 ~/audio，机器人控制桥只接受
@@ -57,9 +67,9 @@ _CONTROL_ADAPTERS = {
         'states': ROBOT_STATES,
         'actions': ACTION_SPECS,
     },
-    # Booster K1 control bridge: WASD/QE movement plus three RobotMode keys. Only
-    # actions with a confirmed SDK call are whitelisted; the rest wait for the
-    # robot-side probe (docs/booster-k1-control-plan.md §4).
+    # Booster K1 control bridge: WASD/QE movement plus four RobotMode keys
+    # (damping / prepare / walking / soccer). Only actions with a confirmed SDK
+    # call are whitelisted; see docs/booster-k1-control-plan.md §4.
     'booster': {
         'move': True,
         'rotate': True,
@@ -67,6 +77,8 @@ _CONTROL_ADAPTERS = {
         'state_labels': BOOSTER_STATE_LABELS,
         'state_keys': BOOSTER_STATE_KEYS,
         'actions': BOOSTER_ACTION_SPECS,
+        # K1 的头部俯仰（RotateHeadWithTime）：负=抬头、正=低头，非阻尼模式可用。
+        'head': True,
     },
 }
 
@@ -87,6 +99,7 @@ def brand_capabilities(brand):
             'state_labels': {},
             'state_keys': {},
             'actions': [],
+            'head': False,
             'stop': False,
             'speed': 'default',
         }
@@ -98,6 +111,7 @@ def brand_capabilities(brand):
         'state_labels': dict(adapter.get('state_labels', {})),
         'state_keys': dict(adapter.get('state_keys', {})),
         'actions': [dict(item) for item in adapter.get('actions', ())],
+        'head': bool(adapter.get('head', False)),
         'stop': True,
         'speed': 'default',
     }

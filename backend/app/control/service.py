@@ -182,11 +182,13 @@ class ControlService:
                 allowed = {item['id'] for item in capabilities.get('actions', [])}
                 if data.action_id not in allowed:
                     raise ControlError(409, '该设备不支持此动作')
+            if data.action == 'head' and not capabilities.get('head'):
+                raise ControlError(409, '该设备不支持头部控制')
             session.sequence += 1
             session.expires_at = self.clock() + self.lease_seconds
             return self._publish(
                 robot, session.id, session.sequence, data.action,
-                data.direction, data.state, data.action_id,
+                data.direction, data.state, data.action_id, data.pitch,
             )
 
     def group_status(self, brand: str = 'hightorque') -> dict:
@@ -470,12 +472,12 @@ class ControlService:
 
     def _publish(self, robot, session_id: str, sequence: int, action: str,
                  direction: str | None = None, state: str | None = None,
-                 action_id: str | None = None) -> dict:
+                 action_id: str | None = None, pitch: float | None = None) -> dict:
         if self.publisher is None:
             raise ControlError(503, '控制通道未就绪')
         token = self.credentials.token_for(robot['brand'], robot['model'])
         issued = datetime.fromtimestamp(self.clock(), timezone.utc)
-        ttl = {'move': 0.8, 'state': 30.0, 'stop': 5.0, 'action': 10.0}[action]
+        ttl = {'move': 0.8, 'state': 30.0, 'stop': 5.0, 'action': 10.0, 'head': 5.0}[action]
         expires = issued + timedelta(seconds=ttl)
         command = {
             'session_id': session_id,
@@ -491,6 +493,8 @@ class ControlService:
             command['state'] = state
         elif action == 'action':
             command['action_id'] = action_id
+        elif action == 'head':
+            command['pitch'] = pitch
         message = {
             'schema': 'wondermeet.control.v1',
             'brand': robot['brand'],
