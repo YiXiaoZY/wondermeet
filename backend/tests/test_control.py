@@ -263,24 +263,26 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
     assert status['supported'] is True
     assert status['online'] is True
     capabilities = status['capabilities']
-    # K1 没有 waist、也没有可用的 lie-down，所以只暴露三个 RobotMode 键。
-    # 顺序跟遥控器一致：阻尼 → 准备 → 行走模式。
-    assert capabilities['states'] == ['lock', 'stand', 'unlock']
+    # K1 没有 waist、也没有可用的 lie-down，暴露四个 RobotMode 键。
+    # 顺序跟遥控器一致：阻尼 → 准备 → 行走 → 足球。
+    assert capabilities['states'] == ['lock', 'stand', 'unlock', 'soccer']
     assert capabilities['state_labels'] == {
-        'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式',
+        'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式', 'soccer': '足球模式',
     }
-    # 遥控器按键提示（用户确认：L2+Start 准备 / R2+A 行走 / L2+Back 阻尼）。
+    # 遥控器按键提示（用户确认：L2+Start 准备 / R2+A 行走 / L2+Back 阻尼 / LT+A 足球）。
     assert capabilities['state_keys'] == {
         'stand': 'L2 + Start',
         'unlock': 'R2 + A',
         'lock': 'L2 + Back',
+        'soccer': 'LT + A',
     }
-    # 只放行有确定 SDK 调用的动作；kick 在行走模式下被服务端 501 拒绝，已下线。
+    # 只放行有确定 SDK 调用的动作；踢球类只在足球模式下可用。
     assert [item['id'] for item in capabilities['actions']] == [
-        'get-up', 'handshake', 'wave', 'cancel',
+        'get-up', 'handshake', 'wave', 'cancel', 'kick', 'power-kick',
     ]
     assert {item['id']: item['mode'] for item in capabilities['actions']} == {
         'get-up': 'prepare', 'handshake': 'walking', 'wave': 'walking', 'cancel': 'walking',
+        'kick': 'soccer', 'power-kick': 'soccer',
     }
 
     session_id = client.post(
@@ -308,6 +310,63 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
     assert message['device_number'] == 'K1-001'
     assert message['command']['action'] == 'action'
     assert message['command']['action_id'] == 'wave'
+
+    # 足球模式状态键与两个踢球动作都要能通过平台校验并发布出去。
+    soccer = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'state', 'state': 'soccer',
+    })
+    assert soccer.status_code == 200, soccer.text
+    assert decode_booster(publisher.messages[-1][1])['command']['state'] == 'soccer'
+
+    for action_id in ('kick', 'power-kick'):
+        kick = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+            'session_id': session_id, 'action': 'action', 'action_id': action_id,
+        })
+        assert kick.status_code == 200, kick.text
+        assert decode_booster(publisher.messages[-1][1])['command']['action_id'] == action_id
+
+    # 头部俯仰：K1 才有，命令体里带 pitch（弧度，负=抬头）。
+    assert capabilities['head'] is True
+    head = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'head', 'pitch': 0.65,
+    })
+    assert head.status_code == 200, head.text
+    head_command = decode_booster(publisher.messages[-1][1])['command']
+    assert head_command['action'] == 'head'
+    assert head_command['pitch'] == 0.65
+
+
+def test_head_control_rejects_bad_payloads_and_other_brands(client, publisher):
+    robot = make_booster(client)
+    ingest_booster(client)
+    session_id = client.post(
+        f"/api/v1/robots/{robot['id']}/control/takeover", json={'operator': '测试员'}
+    ).json()['session_id']
+
+    # 越界、缺 pitch、把 pitch 挂到别的指令上，都应在 pydantic 层就被拒。
+    out_of_range = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'head', 'pitch': 1.2,
+    })
+    assert out_of_range.status_code == 422
+    missing = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'head',
+    })
+    assert missing.status_code == 422
+    wrong_action = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'move', 'direction': 'forward', 'pitch': 0.2,
+    })
+    assert wrong_action.status_code == 422
+
+    # 其它品牌没有 head 能力，平台层直接 409，不去打扰机器人。
+    other = make_hightorque(client, number='HT-HEAD-001')
+    ingest(client, number='HT-HEAD-001')
+    other_session = client.post(
+        f"/api/v1/robots/{other['id']}/control/takeover", json={'operator': '测试员'}
+    ).json()['session_id']
+    rejected = client.post(f"/api/v1/robots/{other['id']}/control/commands", json={
+        'session_id': other_session, 'action': 'head', 'pitch': 0.2,
+    })
+    assert rejected.status_code == 409
 
 
 def test_stop_without_session_is_allowed(client, publisher):
