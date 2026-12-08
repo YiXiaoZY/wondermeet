@@ -12,7 +12,9 @@ from .control.routes import control_router
 from .control.service import ControlService
 from .database import Database
 from .demo import DemoService, demo_router
-from .lifecycle import application_lifespan, create_subscriber
+from .g1_control.routes import g1_control_router
+from .g1_control.service import G1ControlService
+from .lifecycle import application_lifespan, create_g1_ack_subscriber, create_subscriber
 from .robots.routes import robot_router
 from .robots.store import RobotNotFound, RobotStore
 from .robots.views import robot_view
@@ -30,6 +32,7 @@ def create_app(
     http_transport: httpx.AsyncBaseTransport | None = None,
     subscriber_factory=create_subscriber,
     control_publisher=None,
+    g1_ack_subscriber_factory=create_g1_ack_subscriber,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings.from_env()
     database = Database(settings.data_dir)
@@ -45,6 +48,9 @@ def create_app(
     )
     control = ControlService(robots, credentials, settings, view, publisher=control_publisher)
     frames = FrameStore()
+    g1_control = G1ControlService(
+        robots, credentials, settings, view, publisher=control_publisher
+    )
 
     def initialize():
         database.prepare()
@@ -54,7 +60,8 @@ def create_app(
 
     lifespan = application_lifespan(
         settings, initialize=initialize, ingest=ingest, subscriber_factory=subscriber_factory,
-        demo=demo, poller=poller, control=control,
+        demo=demo, poller=poller, control=control, g1_control=g1_control,
+        g1_ack_subscriber_factory=g1_ack_subscriber_factory,
     )
     app = FastAPI(
         title='WonderMeet 本地工作台 API', version=VERSION, lifespan=lifespan
@@ -62,6 +69,8 @@ def create_app(
     app.state.mqtt_ingest = ingest
     app.state.control = control
     app.state.frames = frames
+    app.state.g1_control = g1_control
+    app.state.g1_ack_ingest = g1_control.acks.ingest
     if settings.allowed_origins:
         app.add_middleware(
             CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'],
@@ -76,6 +85,7 @@ def create_app(
     app.include_router(brand_router)
     app.include_router(robot_router(robots, view, poller.refresh, demo.update))
     app.include_router(control_router(control))
+    app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))
     app.include_router(venue_camera_router(cameras))
