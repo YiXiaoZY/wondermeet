@@ -14,7 +14,8 @@ def robot_view(row, *, mqtt_enabled, control_enabled=False):
     age = max(0, time.time() - received) if received else None
     if received:
         try:
-            age = max(age, time.time() - datetime.fromisoformat(snapshot['observed_at']).timestamp())
+            observed = snapshot['observed_at']
+            age = max(age, time.time() - datetime.fromisoformat(observed.replace('Z', '+00:00')).timestamp())
         except (KeyError, ValueError):
             age = 999
     supported = adapter_supported(result['brand'], result['model'])

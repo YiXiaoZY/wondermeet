@@ -278,11 +278,21 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
     }
     # 只放行有确定 SDK 调用的动作；踢球类只在足球模式下可用。
     assert [item['id'] for item in capabilities['actions']] == [
-        'get-up', 'handshake', 'wave', 'cancel', 'kick', 'power-kick',
+        'get-up', 'handshake', 'wave', 'cancel',
+        'lion-prepare', 'lion-walk', 'lion-show-1', 'lion-show-2',
+        'kick', 'power-kick',
     ]
     assert {item['id']: item['mode'] for item in capabilities['actions']} == {
         'get-up': 'prepare', 'handshake': 'walking', 'wave': 'walking', 'cancel': 'walking',
+        'lion-prepare': 'walking', 'lion-walk': 'walking',
+        'lion-show-1': 'walking', 'lion-show-2': 'walking',
         'kick': 'soccer', 'power-kick': 'soccer',
+    }
+    assert {item['id']: item.get('group') for item in capabilities['actions']} == {
+        'get-up': None, 'handshake': None, 'wave': None, 'cancel': None,
+        'lion-prepare': 'lion', 'lion-walk': 'lion',
+        'lion-show-1': 'lion', 'lion-show-2': 'lion',
+        'kick': None, 'power-kick': None,
     }
 
     session_id = client.post(
@@ -310,6 +320,14 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
     assert message['device_number'] == 'K1-001'
     assert message['command']['action'] == 'action'
     assert message['command']['action_id'] == 'wave'
+
+    # 舞狮四步都要能通过平台校验并发布；平台不负责状态机，桥端校验前置相位。
+    for action_id in ('lion-prepare', 'lion-walk', 'lion-show-1', 'lion-show-2'):
+        lion = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+            'session_id': session_id, 'action': 'action', 'action_id': action_id,
+        })
+        assert lion.status_code == 200, lion.text
+        assert decode_booster(publisher.messages[-1][1])['command']['action_id'] == action_id
 
     # 足球模式状态键与两个踢球动作都要能通过平台校验并发布出去。
     soccer = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
