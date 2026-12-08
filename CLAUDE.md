@@ -34,7 +34,7 @@ cd frontend; npm run build                            # 改前端后重建，再
 
 Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。Mosquitto 作为系统服务监听
 `0.0.0.0:1883`（本机 192.168.1.128）。`.env` 中 `WONDERMEET_MQTT_TRANSPORT=cpp_ros2` 只在 Linux 有效。
-控制功能默认关闭；需要接管/群控时在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1` 并重启后端。
+控制功能默认开启；需要关闭时在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=0` 并重启后端。
 
 ## MQTT 协议（所有品牌通用）
 
@@ -57,7 +57,7 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
 
 ## 控制协议（平台 → 机器人）
 
-控制功能默认关闭，`.env` 设 `WONDERMEET_CONTROL_ENABLED=1` 后重启；单机租约默认 15 s，可用
+控制功能默认开启，`.env` 设 `WONDERMEET_CONTROL_ENABLED=0` 可关闭；单机租约默认 15 s，可用
 `WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。当前给高擎 Mini Hi/Pi 与 Booster K1 登记了控制能力。
 
 - HTTP：`GET /api/v1/robots/{id}/control`，`POST .../control/takeover`、`/heartbeat`、`/commands`、`/stop`、`/release`。群控：`GET /api/v1/control/group?brand=hightorque`、`POST /api/v1/control/group/commands`。

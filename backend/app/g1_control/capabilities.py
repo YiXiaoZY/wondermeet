@@ -20,13 +20,18 @@ STATE_LABELS = {
 
 
 def is_g1_control_target(robot) -> bool:
-    """Only the explicitly authorised real G1-001 exposes this console."""
+    """Only the explicitly authorised real G1-001 exposes this console.
+
+    The device number must match the constant exactly: MQTT topics are
+    case-sensitive, and the G1 bridge is configured for ``G1-001``. Accepting
+    another casing would publish control to a topic nobody subscribes to.
+    """
     return bool(
         robot
         and robot.get('source') == 'real'
         and canonical_brand(robot.get('brand')) == 'unitree'
         and model_key(robot.get('model')) == 'g1'
-        and canonical_device_number(robot.get('number', '')).upper() == DEVICE_NUMBER
+        and canonical_device_number(robot.get('number', '')) == DEVICE_NUMBER
     )
 
 

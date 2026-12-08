@@ -24,6 +24,7 @@ fi
 export WONDERMEET_MQTT_HOST="${WONDERMEET_MQTT_HOST:-127.0.0.1}"
 export WONDERMEET_MQTT_PORT="${WONDERMEET_MQTT_PORT:-1883}"
 export WONDERMEET_MQTT_TRANSPORT="${WONDERMEET_MQTT_TRANSPORT:-python}"
+# Takeover control is on by default; set WONDERMEET_CONTROL_ENABLED=0 in .env to disable it.
 export WONDERMEET_CONTROL_ENABLED="${WONDERMEET_CONTROL_ENABLED:-1}"
 
 if [[ ! -x .venv/bin/python ]]; then

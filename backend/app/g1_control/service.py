@@ -181,10 +181,14 @@ class G1ControlService:
                 raise G1ControlError(409, '接管已过期，请重新接管')
             self.sessions.pop(robot_id, None)
             session.sequence += 1
+        # Surface a failed release stop to the caller (HTTP 502) instead of
+        # swallowing it: the operator must know the final stop may not have
+        # reached the robot.
         try:
             self._publish_fields(robot, session.id, session.sequence, 'stop')
         except G1ControlError as exc:
-            logger.warning('G1 release stop publish failed: %s', exc.detail)
+            logger.error('G1 release stop publish failed: %s', exc.detail)
+            raise
 
     def acknowledgement(self, robot_id: str, session_id: str, sequence: int) -> dict:
         self._require_target(self.store.get(robot_id))

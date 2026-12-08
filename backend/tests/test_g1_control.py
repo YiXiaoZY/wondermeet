@@ -18,10 +18,11 @@ class FakePublisher:
     def __init__(self):
         self.connected = True
         self.messages = []
+        self.fail = False
 
     def publish(self, topic, payload):
         self.messages.append((topic, payload))
-        return True
+        return not self.fail
 
 
 def sign(body, token=TOKEN):
@@ -182,6 +183,27 @@ def test_takeover_combined_move_state_and_release_are_isolated(client, publisher
     release = client.post(f'{base}/release', json={'session_id': session_id})
     assert release.status_code == 204
     assert decode_command(publisher.messages[-1][1])['command']['action'] == 'stop'
+
+
+def test_g1_control_requires_canonical_device_number(client):
+    robot = create_g1(client, number='g1-001')
+    assert robot['control_supported'] is False
+    base = f"/api/v1/g1/robots/{robot['id']}/control"
+    assert client.get(base).json()['supported'] is False
+    assert client.post(f'{base}/takeover', json={}).status_code == 409
+
+
+def test_release_reports_stop_publish_failure(client, publisher):
+    robot = create_g1(client)
+    make_online(client)
+    base = f"/api/v1/g1/robots/{robot['id']}/control"
+    session_id = client.post(f'{base}/takeover', json={}).json()['session_id']
+
+    publisher.fail = True
+    response = client.post(f'{base}/release', json={'session_id': session_id})
+    assert response.status_code == 502
+    assert '发送失败' in response.json()['detail']
+    assert client.post(f'{base}/heartbeat', json={'session_id': session_id}).status_code == 409
 
 
 def test_g1_command_models_reject_cross_brand_shapes(client):

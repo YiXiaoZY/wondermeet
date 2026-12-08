@@ -728,3 +728,9 @@ def test_control_environment_settings(monkeypatch):
     settings = Settings.from_env()
     assert settings.control_enabled is True
     assert settings.control_lease_seconds == 120
+
+
+def test_control_is_enabled_by_default(monkeypatch):
+    monkeypatch.delenv('WONDERMEET_CONTROL_ENABLED', raising=False)
+    assert Settings.from_env().control_enabled is True
+    assert Settings().control_enabled is True
