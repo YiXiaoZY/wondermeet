@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from ..brands import BRAND_MAP, adapter_supported, snapshot_fields
 from ..control.capabilities import capabilities_for
+from ..g1_control.capabilities import is_g1_control_target
 
 
 def robot_view(row, *, mqtt_enabled, control_enabled=False):
@@ -29,7 +30,9 @@ def robot_view(row, *, mqtt_enabled, control_enabled=False):
     result['last_received_at'] = datetime.fromtimestamp(received, timezone.utc).isoformat() if received else None
     result['adapter_supported'] = supported
     capabilities = capabilities_for(result['brand'], result['model'])
-    result['control_supported'] = bool(capabilities and capabilities['supported'])
+    result['control_supported'] = bool(
+        (capabilities and capabilities['supported']) or is_g1_control_target(result)
+    )
     result['control_enabled'] = bool(control_enabled)
     brand = BRAND_MAP.get(result['brand'])
     adapters = brand.adapter_labels if supported and brand else None
