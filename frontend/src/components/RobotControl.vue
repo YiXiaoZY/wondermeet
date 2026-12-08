@@ -25,10 +25,11 @@ const actions=computed(()=>status.value?.capabilities?.actions??[])
 // Actions are grouped by the robot mode they need: K1 can only get up while
 // damped/prepared, everything else expects walking mode.
 const prepareActions=computed(()=>actions.value.filter(item=>item.mode==='prepare'))
-// 动作按所需模式分组：准备 / 行走 / 足球。用 === 'walking' 而不是 !=='prepare'，
-// 否则足球动作会混进「行走模式下」。
-const walkingActions=computed(()=>actions.value.filter(item=>item.mode==='walking'))
+// 动作按所需模式分组：准备 / 行走 / 足球；舞狮是行走模式下的独立组。
+// 用 === 'walking' 而不是 !=='prepare'，否则足球动作会混进「行走模式下」。
+const walkingActions=computed(()=>actions.value.filter(item=>item.mode==='walking'&&item.group!=='lion'))
 const soccerActions=computed(()=>actions.value.filter(item=>item.mode==='soccer'))
+const lionActions=computed(()=>actions.value.filter(item=>item.group==='lion'))
 const sendingAction=ref(false)
 function actionLabel(id:string){
   return actions.value.find(item=>item.id===id)?.label??id
@@ -469,6 +470,22 @@ onUnmounted(()=>{
               </div>
             </div>
 
+            <div v-if="lionActions.length" class="action-group lion-group">
+              <p class="action-group-title">舞狮模式（先准备，再行走或表演）</p>
+              <div class="action-grid">
+                <button
+                  v-for="item in lionActions"
+                  :key="item.id"
+                  class="action-button"
+                  :disabled="!session||sendingAction||!status?.enabled"
+                  :aria-label="`执行动作：${item.label}`"
+                  @click="sendAction(item.id)"
+                >
+                  <Gamepad2 :size="18"/><span>{{item.label}}</span>
+                </button>
+              </div>
+            </div>
+
             <div v-if="soccerActions.length" class="action-group">
               <p class="action-group-title">足球模式下（先切足球模式）</p>
               <div class="action-grid">
@@ -596,6 +613,9 @@ onUnmounted(()=>{
 .control-hint{margin:0;padding:9px 12px;border-radius:11px;background:#f2fbf8;color:#187a67;font-size:12px}
 .action-card{grid-column:1/-1}
 .action-group{margin-top:16px}
+.lion-group{padding:12px;border:1px solid rgba(190,140,30,.28);border-radius:14px;background:rgba(255,248,226,.55)}
+.lion-group .action-group-title{color:#8a6510}
+.lion-group .action-button{border-color:rgba(190,140,30,.28);background:#fffaf0}
 .head-control{margin-top:16px}
 .head-buttons{display:flex;gap:8px}
 .head-slider{display:flex;align-items:center;gap:10px;margin-top:10px}

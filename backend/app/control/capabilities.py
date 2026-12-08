@@ -45,6 +45,12 @@ BOOSTER_ACTION_SPECS = (
     {'id': 'wave', 'label': '挥手', 'mode': 'walking'},
     # 桥端用 Handshake(kHandClose) + WaveHand(kHandClose) 收手，不依赖当前手势。
     {'id': 'cancel', 'label': '取消动作', 'mode': 'walking'},
+    # 舞狮：先准备（LionDancePrepare），再行走（LionDanceMove）或表演（LionDanceStart）。
+    # 表演只能从准备/舞狮行走进入；前端单独分组，行走模式下普通动作不混进来。
+    {'id': 'lion-prepare', 'label': '舞狮准备', 'mode': 'walking', 'group': 'lion'},
+    {'id': 'lion-walk', 'label': '舞狮行走', 'mode': 'walking', 'group': 'lion'},
+    {'id': 'lion-show-1', 'label': '舞狮表演 1', 'mode': 'walking', 'group': 'lion'},
+    {'id': 'lion-show-2', 'label': '舞狮表演 2', 'mode': 'walking', 'group': 'lion'},
     # 踢球类只在足球模式触发：行走模式下服务端对 Shoot() 返回 501。桥端在足球模式
     # 先喂 0.4 s 合成球目标、再开 VisualKick V1、再喂 3.5 s 后关闭（这段要盖住
     # 体控从 V2 切 V1 的约 1.2 s），所以不需要相机真的看到球；两次动作之间 3 s 冷却。
