@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 from .config import Settings
 from .control.publisher import MQTTControlPublisher
+from .g1_control.subscriber import G1AckSubscriber
 from .telemetry.transport import CppMQTTSubscriber, MQTTSubscriber
 
 
@@ -17,6 +18,15 @@ def create_subscriber(settings: Settings, ingest):
     except KeyError as exc:
         raise ValueError('WONDERMEET_MQTT_TRANSPORT must be python or cpp_ros2') from exc
     return transport(settings.mqtt_host, int(settings.mqtt_port), settings.mqtt_prefix, ingest)
+
+
+def create_g1_ack_subscriber(settings: Settings, acknowledgements):
+    return G1AckSubscriber(
+        settings.mqtt_host,
+        int(settings.mqtt_port),
+        acknowledgements.topic,
+        acknowledgements.ingest,
+    )
 
 
 async def run_periodically(work):
@@ -34,32 +44,64 @@ async def cancel_task(task):
         await task
 
 
-def application_lifespan(settings, *, initialize, ingest, subscriber_factory, demo, poller, control=None):
+def application_lifespan(
+    settings,
+    *,
+    initialize,
+    ingest,
+    subscriber_factory,
+    demo,
+    poller,
+    control=None,
+    g1_control=None,
+    g1_ack_subscriber_factory=create_g1_ack_subscriber,
+):
     @asynccontextmanager
     async def lifespan(app):
         initialize()
         app.state.mqtt = None
         app.state.control_publisher = None
+        app.state.g1_ack = None
         async with AsyncExitStack() as stack:
             if settings.mqtt_enabled:
                 subscriber = subscriber_factory(settings, ingest)
                 stack.push_async_callback(asyncio.to_thread, subscriber.stop)
                 subscriber.start()
                 app.state.mqtt = subscriber
-            if control is not None and settings.control_enabled:
-                if control.publisher is None and settings.mqtt_enabled:
+            control_services = [service for service in (control, g1_control) if service is not None]
+            if control_services and settings.control_enabled:
+                publisher = next(
+                    (service.publisher for service in control_services if service.publisher is not None),
+                    None,
+                )
+                publisher_created = False
+                if publisher is None and settings.mqtt_enabled:
                     publisher = MQTTControlPublisher(
                         settings.mqtt_host, int(settings.mqtt_port), settings.mqtt_prefix
                     )
                     publisher.start()
-                    control.attach_publisher(publisher)
+                    publisher_created = True
+                if publisher is not None:
+                    for service in control_services:
+                        service.attach_publisher(publisher)
                     app.state.control_publisher = publisher
+                if publisher_created:
                     stack.push_async_callback(asyncio.to_thread, publisher.stop)
 
-                async def sweep():
-                    await asyncio.to_thread(control.sweep)
+                if g1_control is not None and settings.mqtt_enabled:
+                    ack_subscriber = g1_ack_subscriber_factory(settings, g1_control.acks)
+                    ack_subscriber.start()
+                    g1_control.attach_ack_subscriber(ack_subscriber)
+                    app.state.g1_ack = ack_subscriber
+                    stack.push_async_callback(asyncio.to_thread, ack_subscriber.stop)
 
-                stack.push_async_callback(cancel_task, asyncio.create_task(run_periodically(sweep)))
+                for service in control_services:
+                    async def sweep(current=service):
+                        await asyncio.to_thread(current.sweep)
+
+                    stack.push_async_callback(
+                        cancel_task, asyncio.create_task(run_periodically(sweep))
+                    )
             if settings.poll:
                 async def update_demo():
                     refresh = asyncio.create_task(asyncio.to_thread(demo.update))
