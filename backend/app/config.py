@@ -30,7 +30,7 @@ class Settings:
     poll: bool = True
     allowed_origins: tuple[str, ...] = ()
     bridge_env: Mapping[str, str] = field(default_factory=dict, repr=False)
-    control_enabled: bool = False
+    control_enabled: bool = True
     control_lease_seconds: int = 15
 
     @property
@@ -54,7 +54,7 @@ class Settings:
                 key: value for key, value in os.environ.items()
                 if key.startswith('WONDERMEET_') and key.endswith('_BRIDGE_TOKEN')
             },
-            control_enabled=_truthy(os.environ.get('WONDERMEET_CONTROL_ENABLED')),
+            control_enabled=_truthy(os.environ.get('WONDERMEET_CONTROL_ENABLED', '1')),
             control_lease_seconds=_bounded_int(
                 os.environ.get('WONDERMEET_CONTROL_LEASE_SECONDS'), 15, 5, 120
             ),

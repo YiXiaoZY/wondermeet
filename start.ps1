@@ -37,6 +37,9 @@ if (Test-Path '.env') {
     }
 }
 
+# Takeover control is on by default (same as start.sh); .env can disable it with 0.
+if (-not $env:WONDERMEET_CONTROL_ENABLED) { $env:WONDERMEET_CONTROL_ENABLED = '1' }
+
 if ($Port -le 0) { $Port = if ($env:PORT) { [int]$env:PORT } else { 8000 } }
 if (-not $BindHost) { $BindHost = if ($env:HOST) { $env:HOST } else { '0.0.0.0' } }
 if ($Port -lt 1 -or $Port -gt 65535) { Write-Fail 'PORT 必须是 1–65535 之间的整数。' }

@@ -38,7 +38,7 @@ const cameraForm=ref({name:'',ip:'',zone:'主展厅'})
 const selectedBrand=computed(()=>brands.value.find(b=>b.id===brandId.value))
 const selectedRobot=computed(()=>robots.value.find(r=>r.id===detailId.value))
 const controlRobot=computed(()=>robots.value.find(r=>r.id===controlId.value))
-const isG1ControlTarget=(robot:Robot|undefined)=>!!robot&&robot.source==='real'&&robot.brand==='unitree'&&robot.model==='G1'&&robot.number.toUpperCase()==='G1-001'
+const isG1ControlTarget=(robot:Robot|undefined)=>!!robot&&robot.source==='real'&&robot.brand==='unitree'&&(robot.model??'').trim().toLowerCase()==='g1'&&robot.number==='G1-001'
 const controlEntryText=(robot:Robot)=>isG1ControlTarget(robot)
   ?(robot.control_enabled?'宇树 G1 独立控制：组合移动、六种状态与机器人 ACK 回执。':'宇树控制通道尚未启用，进入后可查看原因。')
   :(robot.control_enabled?'WASD 前后左右、Q/E 左右转，默认速度；高擎支持站立 / 解锁 / 锁定 / 蹲下。':'控制通道尚未启用，进入后可查看原因。')
