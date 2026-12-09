@@ -76,6 +76,9 @@ class CommandRequest(BaseModel):
 class ControlAction(BaseModel):
     id: str
     label: str
+    # 动作需要的机器人模式与前端分组（K1 舞狮），与单机控制台读的是同一个白名单。
+    mode: str | None = None
+    group: str | None = None
 
 
 class GroupStateCommand(BaseModel):
@@ -161,6 +164,8 @@ class GroupControlStatus(BaseModel):
     brand: str
     reason: str | None = None
     states: list[str]
+    # 品牌级状态中文名（K1 的阻尼/准备/行走/足球/舞狮）；没登记的品牌由前端兜底。
+    state_labels: dict[str, str] = {}
     actions: list[ControlAction]
     moves: list[str]
     models: list[GroupModelStatus]

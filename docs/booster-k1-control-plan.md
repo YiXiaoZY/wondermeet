@@ -1,6 +1,6 @@
 # Booster K1 接管控制 + 摄像头接入方案
 
-范围按最新要求收窄：**只做单机接管，不做群控、不做舞蹈**；遥控器白名单共 11 条，其中 6 条
+范围按当时要求收窄：**只做单机接管，不做群控、不做舞蹈**（群控已于 2026-12-09 追加开放，见第 11 节）；遥控器白名单共 11 条，其中 6 条
 有确定的 SDK 调用（含足球模式下的踢球 / 大力踢球），先只登记这 6 条；额外新增 K1 摄像头接入后端。
 SDK 参考 `bridge/booster_robotics_sdk-main`（`include/booster/robot/b1/b1_loco_client.hpp`、
 `b1_api_const.hpp`、`camera/camera_client.hpp`、`vision/vision_client.hpp`）。
@@ -234,8 +234,7 @@ BOOSTER_ACTION_SPECS = (
 
 `brand_capabilities()` 现在会把 `state_labels` 和 `state_keys` 一起下发（没有这两个键的品牌拿到空 dict，行为不变——高擎不会多出按键提示）。
 
-2. `backend/app/control/service.py`：**不动**。群控那两处 `brand != 'hightorque'` 保持原样
-   （本次不做群控，别顺手放开）。
+2. `backend/app/control/service.py`：本次不动（群控已在 2026-12-09 按第 11 节放开）。
 3. `backend/app/application.py`：注册 `video_router`，CORS 头补 `X-Device-Number`。
 4. `backend/tests/test_control.py` + `backend/tests/test_video.py`（新）：
    K1 能力含 move/三状态/4 动作；`crouch` 返回 409；未登记动作（如 `dance-1`）409；
@@ -279,3 +278,18 @@ BOOSTER_ACTION_SPECS = (
 8. 阻尼态直接 `ChangeMode(kWalking)` 是否返回 502；`ChangeMode(kWalking)` 之后 `GetStatus().current_body_control_`
    是否已经是 `kHumanlikeGait`（是就不用每次补 `SwitchGait`）。
 9. 机器人在不在 WiFi 同一网段：视频推流 240 KB/s 对现场 AP 是否可承受。
+## 11. 群控（2026-12-09 追加）
+
+单机接管上线后，用户要求给 K1 增加群控。平台侧改动：
+
+1. `backend/app/control/capabilities.py`：新增显式名单 `GROUP_BRANDS = ('hightorque', 'booster')` 和
+   `group_supported(brand)`。群控不按“有控制适配器”自动放开——它一次作用于多台机器人。
+2. `backend/app/control/service.py`：`group_status()` / `group_command()` 改用 `group_supported()`；
+   `GET /control/group?brand=booster` 返回 K1 的五个状态及其中文名、动作白名单和转向；
+   `POST /control/group/commands` 对未登记品牌返回 409「该品牌暂不支持群控」。
+3. `backend/app/control/models.py`：`ControlAction` 补 `mode`/`group`（与单机控制台同一份白名单），
+   `GroupControlStatus` 补 `state_labels`。
+4. 前端 `GroupControl.vue` 改为接收 `brand` / `brandName`：状态和动作完全按后端返回渲染，
+   舞狮四步单独成组；`App.vue` 按同一份名单显示「群控」入口。
+5. 未做：群控不提供前后左右移动（与高擎一致）、不建租约、不做逐台模式预检；动作是否执行
+   成功仍只能看机器人侧控制桥日志。

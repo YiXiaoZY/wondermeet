@@ -34,7 +34,9 @@ from ..brands import canonical_brand, canonical_device_number, model_key
 from ..config import Settings
 from ..robots.store import RobotNotFound, RobotStore
 from ..telemetry.credentials import BridgeCredentials
-from .capabilities import GROUP_TURN_DIRECTIONS, brand_capabilities, capabilities_for
+from .capabilities import (
+    GROUP_TURN_DIRECTIONS, brand_capabilities, capabilities_for, group_supported,
+)
 from .models import CommandRequest, GroupCommandRequest
 
 
@@ -195,10 +197,10 @@ class ControlService:
         """List selectable robots grouped by model for the group console."""
         brand = canonical_brand(brand)
         capabilities = brand_capabilities(brand)
-        supported = bool(capabilities and capabilities['supported'])
+        supported = group_supported(brand)
         enabled = bool(supported and self.available and self._channel_connected())
         if not supported:
-            reason = '群控目前只支持高擎机器人'
+            reason = '该品牌暂不支持群控'
         elif not self.configured:
             reason = '群控功能未启用（WONDERMEET_CONTROL_ENABLED=0）'
         elif self.publisher is None:
@@ -252,6 +254,7 @@ class ControlService:
             'brand': brand,
             'reason': reason,
             'states': list(capabilities['states']) if supported else [],
+            'state_labels': dict(capabilities['state_labels']) if supported else {},
             'actions': [dict(item) for item in capabilities['actions']] if supported else [],
             'moves': list(GROUP_TURN_DIRECTIONS) if supported else [],
             'models': list(models.values()),
@@ -266,9 +269,9 @@ class ControlService:
         broker can drop individual messages after the pre-check.
         """
         brand = canonical_brand(data.brand)
+        if not group_supported(brand):
+            raise ControlError(409, '该品牌暂不支持群控')
         capabilities = brand_capabilities(brand)
-        if brand != 'hightorque' or not capabilities['supported']:
-            raise ControlError(409, '群控目前只支持高擎机器人')
         self._require_available()
 
         command = data.command

@@ -91,6 +91,18 @@ _CONTROL_ADAPTERS = {
 }
 
 
+# 群控只对这些品牌开放。条件比单机接管更严：控制桥要同时实现状态、动作和原地
+# 转向，并且是独立于遥测桥的控制订阅。新增品牌时在这里显式登记，不要因为“有
+# 控制能力”就自动把群控入口放出来——群控一次作用于多台机器人。
+GROUP_BRANDS = ('hightorque', 'booster')
+
+
+def group_supported(brand) -> bool:
+    """Whether the group console may drive this brand."""
+    brand = canonical_brand(brand)
+    return brand in GROUP_BRANDS and brand in _CONTROL_ADAPTERS
+
+
 def brand_capabilities(brand):
     """Capabilities that do not depend on a particular model.
 

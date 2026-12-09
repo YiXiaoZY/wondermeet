@@ -474,7 +474,10 @@ def test_group_status_groups_same_model_robots(client):
     assert body['enabled'] is True
     assert body['brand'] == 'hightorque'
     assert body['states'] == ['stand', 'unlock', 'lock', 'crouch']
-    assert body['actions'] == [{'id': 'dance-1', 'label': '跳舞1'}]
+    assert body['state_labels'] == {}
+    assert body['actions'] == [
+        {'id': 'dance-1', 'label': '跳舞1', 'mode': None, 'group': None}
+    ]
     assert body['moves'] == ['turn_left', 'turn_right']
     assert len(body['models']) == 1
     model = body['models'][0]
@@ -729,6 +732,170 @@ def test_group_actions_follow_the_selected_model(client, publisher):
     })
     assert response.status_code == 409
     assert response.json()['detail'] == '该型号不支持此动作'
+    assert len(publisher.messages) == before
+
+
+def test_group_status_supports_booster_k1(client):
+    first = make_booster(client)
+    second = make_booster(
+        client, number='K1-002', name='Booster 二号', ip='192.168.1.128'
+    )
+    ingest_booster(client)
+    ingest_booster(client, number='K1-002')
+
+    status = client.get('/api/v1/control/group?brand=booster')
+    assert status.status_code == 200, status.text
+    body = status.json()
+    assert body['enabled'] is True
+    assert body['brand'] == 'booster'
+    assert body['states'] == ['lock', 'stand', 'unlock', 'soccer', 'lion']
+    assert body['state_labels'] == {
+        'lock': '阻尼模式',
+        'stand': '准备模式',
+        'unlock': '行走模式',
+        'soccer': '足球模式',
+        'lion': '舞狮模式',
+    }
+    assert body['moves'] == ['turn_left', 'turn_right']
+    assert {item['id'] for item in body['actions']} == {
+        'get-up', 'handshake', 'wave', 'cancel',
+        'lion-prepare', 'lion-walk', 'lion-show-1', 'lion-show-2',
+        'kick', 'power-kick',
+    }
+    lion = [item for item in body['actions'] if item['group'] == 'lion']
+    assert {item['id'] for item in lion} == {
+        'lion-prepare', 'lion-walk', 'lion-show-1', 'lion-show-2',
+    }
+    assert len(body['models']) == 1
+    model = body['models'][0]
+    assert model['model'] == 'K1'
+    assert {robot['id'] for robot in model['robots']} == {first['id'], second['id']}
+    assert all(robot['selectable'] for robot in model['robots'])
+
+
+def test_group_state_and_action_reach_every_booster_robot(client, publisher):
+    first = make_booster(client)
+    second = make_booster(
+        client, number='K1-002', name='Booster 二号', ip='192.168.1.128'
+    )
+    ingest_booster(client)
+    ingest_booster(client, number='K1-002')
+    before = len(publisher.messages)
+
+    response = client.post('/api/v1/control/group/commands', json={
+        'brand': 'booster',
+        'model': 'K1',
+        'robot_ids': [first['id'], second['id']],
+        'operator': '群控员',
+        'command': {'type': 'state', 'state': 'lion'},
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['rejected'] == []
+    assert {item['robot_id'] for item in body['accepted']} == {first['id'], second['id']}
+    assert len(publisher.messages) == before + 2
+
+    messages = [decode_booster(envelope) for _, envelope in publisher.messages[before:]]
+    assert {message['device_number'] for message in messages} == {'K1-001', 'K1-002'}
+    for message in messages:
+        command = message['command']
+        assert command['action'] == 'state'
+        assert command['state'] == 'lion'
+        assert command['session_id'].startswith('group-')
+        issued = datetime.fromisoformat(command['issued_at'])
+        expires = datetime.fromisoformat(command['expires_at'])
+        assert 29 <= (expires - issued).total_seconds() <= 31
+
+    before_action = len(publisher.messages)
+    action = client.post('/api/v1/control/group/commands', json={
+        'brand': 'booster',
+        'model': 'K1',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'action', 'action_id': 'lion-prepare'},
+    })
+    assert action.status_code == 200, action.text
+    assert len(publisher.messages) == before_action + 2
+    for _, envelope in publisher.messages[before_action:]:
+        command = decode_booster(envelope)['command']
+        assert command['action'] == 'action'
+        assert command['action_id'] == 'lion-prepare'
+        issued = datetime.fromisoformat(command['issued_at'])
+        expires = datetime.fromisoformat(command['expires_at'])
+        assert 9 <= (expires - issued).total_seconds() <= 11
+
+    # 高擎专有的 dance-1 不能借群控下发给 K1。
+    before_invalid = len(publisher.messages)
+    invalid = client.post('/api/v1/control/group/commands', json={
+        'brand': 'booster',
+        'model': 'K1',
+        'robot_ids': [first['id']],
+        'command': {'type': 'action', 'action_id': 'dance-1'},
+    })
+    assert invalid.status_code == 409
+    assert invalid.json()['detail'] == '该设备不支持此动作'
+    assert len(publisher.messages) == before_invalid
+
+
+def test_group_turn_and_stop_reach_booster_robots(client, publisher):
+    first = make_booster(client)
+    second = make_booster(
+        client, number='K1-002', name='Booster 二号', ip='192.168.1.128'
+    )
+    ingest_booster(client)
+    ingest_booster(client, number='K1-002')
+    before = len(publisher.messages)
+
+    turn = client.post('/api/v1/control/group/commands', json={
+        'brand': 'booster',
+        'model': 'K1',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'move', 'direction': 'turn_right'},
+    })
+    assert turn.status_code == 200, turn.text
+    assert len(publisher.messages) == before + 2
+    for _, envelope in publisher.messages[before:]:
+        command = decode_booster(envelope)['command']
+        assert command['action'] == 'move'
+        assert command['direction'] == 'turn_right'
+        assert command['session_id'].startswith('group-')
+
+    before_stop = len(publisher.messages)
+    stop = client.post('/api/v1/control/group/commands', json={
+        'brand': 'booster',
+        'model': 'K1',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'stop'},
+    })
+    assert stop.status_code == 200, stop.text
+    assert len(publisher.messages) == before_stop + 2
+    for _, envelope in publisher.messages[before_stop:]:
+        assert decode_booster(envelope)['command']['action'] == 'stop'
+
+    invalid = client.post('/api/v1/control/group/commands', json={
+        'brand': 'booster',
+        'model': 'K1',
+        'robot_ids': [first['id'], second['id']],
+        'command': {'type': 'move', 'direction': 'forward'},
+    })
+    assert invalid.status_code == 422
+
+
+def test_group_rejects_brand_without_group_control(client, publisher):
+    body = client.get('/api/v1/control/group?brand=unitree').json()
+    assert body['enabled'] is False
+    assert body['states'] == []
+    assert body['moves'] == []
+    assert body['reason'] == '该品牌暂不支持群控'
+
+    before = len(publisher.messages)
+    response = client.post('/api/v1/control/group/commands', json={
+        'brand': 'unitree',
+        'model': 'G1',
+        'robot_ids': ['missing'],
+        'command': {'type': 'state', 'state': 'stand'},
+    })
+    assert response.status_code == 409
+    assert response.json()['detail'] == '该品牌暂不支持群控'
     assert len(publisher.messages) == before
 
 

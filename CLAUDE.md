@@ -66,7 +66,7 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
   （K1 另有 `soccer`、`lion`），动作白名单在 `backend/app/control/capabilities.py`：高擎 `dance-1/跳舞1`；
   K1 `get-up/handshake/wave/cancel/lion-prepare/lion-walk/lion-show-1/lion-show-2/kick/power-kick`，
   其中 `kick/power-kick` 只在足球模式下可用，舞狮四步在控制台单独分组（先准备，再行走/表演）。
-- 单机接管单会话、带心跳；群控不建租约，一次预检全部通过后逐台发布，`session_id` 以 `group-` 开头，结果只表示平台已发布，不代表机器人已执行。群控支持统一四状态、动作白名单和左转/右转；左转/右转按住发 `move`、松开发 `stop`，不需要二次确认，前后左右运动仍只在单机控制台。
+- 单机接管单会话、带心跳；群控不建租约，一次预检全部通过后逐台发布，`session_id` 以 `group-` 开头，结果只表示平台已发布，不代表机器人已执行。群控对高擎与 Booster K1 开放（名单是 `backend/app/control/capabilities.py` 的 `GROUP_BRANDS`，新增品牌要显式登记），支持统一状态（K1 为阻尼/准备/行走/足球/舞狮模式，`state_labels` 由后端下发）、动作白名单和左转/右转；左转/右转按住发 `move`、松开发 `stop`，不需要二次确认，前后左右运动仍只在单机控制台。
 - 机器人侧必须由独立控制桥订阅 `.../control`、验签并执行；`bridge/ros1_ws` 仍是只读遥测桥，不包含控制订阅。接口细节见 `docs/robot-control-channel.md`，机器人侧动作接入见 `docs/robot-side-action-requirements.md`。
 
 ## 机器人
