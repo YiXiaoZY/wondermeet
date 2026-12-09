@@ -63,7 +63,7 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
 - HTTP：`GET /api/v1/robots/{id}/control`，`POST .../control/takeover`、`/heartbeat`、`/commands`、`/stop`、`/release`。群控：`GET /api/v1/control/group?brand=hightorque`、`POST /api/v1/control/group/commands`。
 - 控制话题 `wondermeet/robot/<device_number>/control`，QoS 1、不保留；外层信封与遥测相同，内层 `schema=wondermeet.control.v1`，`command` 含 `session_id`、`sequence`、`action`（`move|state|stop|action`）、`issued_at`、`expires_at` 及 `direction|state|action_id`。
 - TTL：move 0.8 s、state 30 s、stop 5 s、action 10 s；`stop` 优先。状态为 `stand/unlock/lock/crouch`
-  （K1 另有 `soccer`），动作白名单在 `backend/app/control/capabilities.py`：高擎 `dance-1/跳舞1`；
+  （K1 另有 `soccer`、`lion`），动作白名单在 `backend/app/control/capabilities.py`：高擎 `dance-1/跳舞1`；
   K1 `get-up/handshake/wave/cancel/lion-prepare/lion-walk/lion-show-1/lion-show-2/kick/power-kick`，
   其中 `kick/power-kick` 只在足球模式下可用，舞狮四步在控制台单独分组（先准备，再行走/表演）。
 - 单机接管单会话、带心跳；群控不建租约，一次预检全部通过后逐台发布，`session_id` 以 `group-` 开头，结果只表示平台已发布，不代表机器人已执行。群控支持统一四状态、动作白名单和左转/右转；左转/右转按住发 `move`、松开发 `stop`，不需要二次确认，前后左右运动仍只在单机控制台。

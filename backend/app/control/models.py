@@ -7,7 +7,7 @@ from .capabilities import MOVE_DIRECTIONS, ROBOT_STATES
 
 Direction = Literal['forward', 'backward', 'left', 'right', 'turn_left', 'turn_right']
 # soccer 目前只有 Booster K1 提供；其它品牌的能力里没有它，服务端会按白名单拒绝。
-RobotState = Literal['stand', 'unlock', 'lock', 'crouch', 'soccer']
+RobotState = Literal['stand', 'unlock', 'lock', 'crouch', 'soccer', 'lion']
 
 
 class TakeoverRequest(BaseModel):
