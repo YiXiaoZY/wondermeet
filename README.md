@@ -41,10 +41,10 @@ start.sh        单一端口启动，后端同时提供已构建的前端
 
 给机器人侧的实现文档见 [接管控制通道接口文档](docs/robot-control-channel.md)：含 HTTP 接口、MQTT 报文/验签、TTL/看门狗、动作语义、安全规则和联调验收用例；本期「跳舞1 + 手柄组合键」的机器人侧需求见 [机器人侧动作接入需求](docs/robot-side-action-requirements.md)。
 
-- 入口：真实设备详情 → 「进入控制台」。只有 `backend/app/control/capabilities.py` 登记了控制适配器的品牌才显示入口，目前只有高擎。
+- 入口：真实设备详情 → 「进入控制台」。只有 `backend/app/control/capabilities.py` 登记了控制适配器的品牌才显示入口，目前有高擎 Mini Hi/Pi 与 Booster K1。
 - 开关：默认开启；`.env` 中设 `WONDERMEET_CONTROL_ENABLED=0` 可关闭。租约默认 15 秒，可用 `WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。
 - HTTP：`GET /api/v1/robots/{id}/control`、`POST .../control/takeover`、`.../heartbeat`、`.../commands`、`.../stop`、`.../release`。同一台机器人同时只允许一个接管会话，第二个接管返回 409；未启用返回 503。
-- 群控：高擎品牌页 → 「群控」，可选同一型号的 1 台及以上在线真实设备，统一执行四状态、动作白名单或左转/右转；左转/右转按住即发、松开停止，不需要二次确认，前后左右运动仍回单机控制台。接口为 `GET /api/v1/control/group?brand=hightorque` 和 `POST /api/v1/control/group/commands`；同型号/在线/真实设备全部预检通过才发布，已被单机接管的机器人会拒绝整批。群控不建立租约，使用 `group-` 前缀的一次性 `session_id`，MQTT 报文与单机指令相同；结果只表示「平台已发送」，不表示机器人已执行。机器人侧接入方案见 [2026-12-04 群控转向方案](docs/2026-12-04.md)。
+- 群控：高擎 / Booster K1 品牌页 → 「群控」，可选同一型号的 1 台及以上在线真实设备，统一执行状态（高擎为站立 / 解锁 / 锁定 / 蹲下；K1 为阻尼 / 准备 / 行走 / 足球 / 舞狮模式）、动作白名单或左转/右转；左转/右转按住即发、松开停止，不需要二次确认，前后左右运动仍回单机控制台。接口为 `GET /api/v1/control/group?brand=<品牌>` 和 `POST /api/v1/control/group/commands`，开放名单在 `backend/app/control/capabilities.py` 的 `GROUP_BRANDS`；同型号/在线/真实设备全部预检通过才发布，已被单机接管的机器人会拒绝整批。群控不建立租约，使用 `group-` 前缀的一次性 `session_id`，MQTT 报文与单机指令相同；结果只表示「平台已发送」，不表示机器人已执行。K1 动作需机器人处于对应模式（舞狮四步先准备再行走/表演），机器人侧接入方案见 [2026-12-04 群控转向方案](docs/2026-12-04.md) 与 [K1 控制方案](docs/booster-k1-control-plan.md)。
 - 指令：`move` 支持 `forward/backward/left/right/turn_left/turn_right`，`state` 支持 `stand/unlock/lock/crouch`，速度字段固定为 `default`。
 - MQTT：平台向 `wondermeet/robot/<device_number>/control` 发布 QoS 1 消息，外层仍是 `{payload, signature}` HMAC-SHA256 信封；内层 `schema=wondermeet.control.v1`，`command` 含 `session_id/sequence/action/direction|state|action_id/speed/issued_at/expires_at`。`move` 800 ms 过期，`state` 30 秒，`stop` 5 秒，一次性 `action` 10 秒；`action_id` 只来自能力白名单。
 - 安全：会话只授权指令，不维持运动；松开按键、页面隐藏、关闭页面和断网都会停止。`stop` 不要求有效会话，平台侧始终接受。控制消息与遥测使用同一品牌密钥，但走独立话题和独立 MQTT 客户端。

@@ -261,6 +261,8 @@ Content-Type: application/json
 
 群控面板复用同一套控制报文，但**不建立租约**：
 
+- 开放品牌：`backend/app/control/capabilities.py` 的 `GROUP_BRANDS` 显式登记，目前是高擎 Mini Hi/Pi 与 Booster K1；`GET /control/group?brand=<brand>` 返回 `enabled/states/state_labels/actions/moves/models`，未登记品牌返回 `enabled=false` 且 `reason` 为「该品牌暂不支持群控」，`POST /control/group/commands` 一律 409。
+- K1 的 `states` 是 `lock/stand/unlock/soccer/lion`，`state_labels` 为阻尼 / 准备 / 行走 / 足球 / 舞狮模式；`actions` 与单机控制台同一份白名单（含 `mode`/`group` 字段，舞狮四步 `group=lion`）。
 - 左转/右转：`POST /api/v1/control/group/commands`，`command` 为 `{"type":"move","direction":"turn_left"|"turn_right"}`；前端按住约每 300 ms 发一次，TTL 0.8 s。
 - 松开/离开：`command` 为 `{"type":"stop"}`，TTL 5 s。
 - 群控的 `session_id` 以 `group-` 开头，每台机器人 `sequence` 从 1 开始；HTTP 结果只表示平台已发布，不代表机器人已执行。

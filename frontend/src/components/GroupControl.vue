@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,Check,Gamepad2,LoaderCircle,Lock,Move3d,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock,Users,X} from 'lucide-vue-next'
+import {ArrowDown,Check,Gamepad2,Goal,LoaderCircle,Lock,Move3d,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Sparkles,Unlock,Users,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api} from '../api'
 import type {GroupCommand,GroupCommandResult,GroupControlStatus,GroupModel,GroupRobot,GroupTurnDirection,Robot} from '../api'
 
-const props=defineProps<{robots:Robot[]}>()
+// 品牌页 → 「群控」 把同一品牌下的多台机器人一起驱动。平台只对登记了群控适配器
+// 的品牌开放（高擎、Booster K1），App.vue 按同一份名单显示入口。
+const props=defineProps<{robots:Robot[];brand:string;brandName:string}>()
 const emit=defineEmits<{(e:'close'):void}>()
 
 const loading=ref(true)
@@ -26,14 +28,14 @@ let turnInFlight=false
 let turnStopQueued=false
 let stopInFlight=false
 
-const stateOrder=['stand','unlock','lock','crouch']
-const stateLabels:Record<string,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下'}
-const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown}
+// 状态集合与顺序由后端能力下发；这里只保留中文名和图标的兜底（K1 的中文名由后端给）。
+const stateLabels:Record<string,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式',lion:'舞狮模式'}
+const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal,lion:Sparkles}
 
 function localModels():GroupModel[]{
   const grouped=new Map<string,GroupRobot[]>()
   for(const robot of props.robots){
-    if(robot.brand!=='hightorque')continue
+    if(robot.brand!==props.brand)continue
     const name=robot.model||'未知型号'
     const online=robot.connection_status==='online'
     const selectable=online&&robot.source!=='demo'&&robot.control_supported!==false
@@ -54,12 +56,14 @@ function localModels():GroupModel[]{
   return [...grouped.entries()].map(([name,robots])=>({model:name,robots}))
 }
 
+// 后端 /control/group 未接入时的预览：状态与动作留空，前端不硬编码白名单。
 const fallback=computed<GroupControlStatus>(()=>({
   enabled:false,
-  brand:'hightorque',
+  brand:props.brand,
   reason:'群控接口尚未接入，当前为前端预览',
-  states:[...stateOrder],
-  actions:[{id:'dance-1',label:'跳舞1'}],
+  states:[],
+  state_labels:{},
+  actions:[],
   moves:['turn_left','turn_right'],
   models:localModels(),
 }))
@@ -70,8 +74,11 @@ const robotsInModel=computed(()=>activeModel.value?.robots??[])
 const selectable=computed(()=>robotsInModel.value.filter(item=>item.selectable))
 const selectedRobots=computed(()=>robotsInModel.value.filter(item=>selected.value.includes(item.id)))
 const allSelected=computed(()=>selectable.value.length>0&&selectable.value.every(item=>selected.value.includes(item.id)))
-const states=computed(()=>data.value.states.filter(item=>stateOrder.includes(item)))
+const states=computed(()=>data.value.states)
 const actions=computed(()=>activeModel.value?.actions??data.value.actions)
+// 舞狮四步单独成组：先准备，再行走 / 表演，避免和普通动作混在一起误点。
+const lionActions=computed(()=>actions.value.filter(item=>item.group==='lion'))
+const plainActions=computed(()=>actions.value.filter(item=>item.group!=='lion'))
 const turns=computed<GroupTurnDirection[]>(()=>(data.value.moves??[]).filter((item):item is GroupTurnDirection=>item==='turn_left'||item==='turn_right'))
 const canChoose=computed(()=>selectedRobots.value.length>0&&!sending.value&&!turning.value)
 const canTurn=computed(()=>apiReady.value&&data.value.enabled&&selectedRobots.value.length>0&&!sending.value&&phase.value==='select')
@@ -104,7 +111,7 @@ async function load(){
   result.value=null
   selected.value=[]
   try{
-    status.value=await api<GroupControlStatus>('/control/group?brand=hightorque')
+    status.value=await api<GroupControlStatus>(`/control/group?brand=${encodeURIComponent(props.brand)}`)
     apiReady.value=true
   }catch{
     status.value=null
@@ -169,7 +176,7 @@ function back(){
 
 function commandText(command:GroupCommand|null){
   if(!command)return ''
-  if(command.type==='state')return stateLabels[command.state]??command.state
+  if(command.type==='state')return stateLabel(command.state)
   if(command.type==='move')return command.direction==='turn_left'?'左转':'右转'
   if(command.type==='stop')return '停止转向'
   return actions.value.find(item=>item.id===command.action_id)?.label??command.action_id
@@ -193,7 +200,7 @@ async function postGroupCommand(command:GroupCommand){
   return api<GroupCommandResult>('/control/group/commands',{
     method:'POST',
     body:JSON.stringify({
-      brand:'hightorque',
+      brand:props.brand,
       model:currentModel.model,
       robot_ids:selectedRobots.value.map(item=>item.id),
       operator:operatorName(),
@@ -217,6 +224,9 @@ async function dispatch(){
   }
 }
 
+function stateLabel(state:string){
+  return data.value.state_labels?.[state]??stateLabels[state]??state
+}
 function turnLabel(direction:GroupTurnDirection){
   return direction==='turn_left'?'左转':'右转'
 }
@@ -358,7 +368,7 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <Modal title="群控 · 高擎" subtitle="统一状态、动作与转向 · 前后左右运动仍在单机控制台" wide @close="close">
+  <Modal :title="`群控 · ${brandName}`" subtitle="统一状态、动作与转向 · 前后左右运动仍在单机控制台" wide @close="close">
     <div class="group-panel">
       <div v-if="!loading" class="group-notice" :class="`is-${notice.tone}`" role="status">
         <ShieldCheck v-if="notice.tone==='ready'" :size="18"/>
@@ -379,8 +389,8 @@ onUnmounted(()=>{
 
         <div v-if="!models.length" class="group-empty">
           <Users :size="30"/>
-          <strong>还没有高擎机器人</strong>
-          <span>先在高擎品牌下登记设备，并等待遥测上线。</span>
+          <strong>还没有{{brandName}}机器人</strong>
+          <span>先在{{brandName}}品牌下登记设备，并等待遥测上线。</span>
         </div>
 
         <template v-else>
@@ -415,13 +425,11 @@ onUnmounted(()=>{
             </section>
 
             <section class="group-card">
-              <header><ShieldCheck :size="20"/><div><h3>统一状态</h3><span>四状态统一切换</span></div></header>
+              <header><ShieldCheck :size="20"/><div><h3>统一状态</h3><span>状态与模式统一切换</span></div></header>
               <div v-if="states.length" class="group-state-grid">
-                <template v-for="state in stateOrder" :key="state">
-                  <button v-if="states.includes(state)" class="group-state-button" :disabled="!canChoose" @click="chooseState(state)">
-                    <component :is="stateIcons[state]" :size="20"/><span>{{stateLabels[state]}}</span>
-                  </button>
-                </template>
+                <button v-for="state in states" :key="state" class="group-state-button" :disabled="!canChoose" @click="chooseState(state)">
+                  <component :is="stateIcons[state]??Gamepad2" :size="20"/><span>{{stateLabel(state)}}</span>
+                </button>
               </div>
               <p v-else class="group-empty small">暂无可用状态</p>
               <p class="group-hint"><ShieldAlert :size="14"/>状态切换会先停止当前动作；下发后仅表示平台已发送。</p>
@@ -429,13 +437,21 @@ onUnmounted(()=>{
 
             <section class="group-card">
               <header><Gamepad2 :size="20"/><div><h3>统一动作</h3><span>来自动作白名单</span></div></header>
-              <div v-if="actions.length" class="group-action-grid">
-                <button v-for="item in actions" :key="item.id" class="group-action-button" :disabled="!canChoose" @click="chooseAction(item.id)">
+              <div v-if="plainActions.length" class="group-action-grid">
+                <button v-for="item in plainActions" :key="item.id" class="group-action-button" :disabled="!canChoose" @click="chooseAction(item.id)">
                   <Gamepad2 :size="18"/><span>{{item.label}}</span>
                 </button>
               </div>
-              <p v-else class="group-empty small">暂无可用动作</p>
-              <p class="group-hint"><Gamepad2 :size="14"/>手柄 LT + RT + 十字键上 由机器人侧识别，和这里执行同一个动作。</p>
+              <div v-if="lionActions.length" class="group-action-lion">
+                <p class="group-action-title"><Sparkles :size="14"/>舞狮模式（先准备，再行走 / 表演）</p>
+                <div class="group-action-grid">
+                  <button v-for="item in lionActions" :key="item.id" class="group-action-button" :disabled="!canChoose" @click="chooseAction(item.id)">
+                    <Sparkles :size="18"/><span>{{item.label}}</span>
+                  </button>
+                </div>
+              </div>
+              <p v-if="!actions.length" class="group-empty small">暂无可用动作</p>
+              <p class="group-hint"><Gamepad2 :size="14"/>动作需要机器人处于对应模式，不在对应模式时控制桥会拒绝。<span v-if="brand==='booster'">手柄 LT + RT + 十字键上 也能触发同一动作。</span></p>
             </section>
           </div>
 
@@ -545,6 +561,10 @@ onUnmounted(()=>{
 .group-state-button:disabled,.group-action-button:disabled{opacity:.45;cursor:not-allowed}
 .group-action-grid{display:grid;grid-template-columns:1fr;gap:7px;margin-top:11px}
 .group-action-button{padding:12px 8px}
+.group-action-lion{margin-top:12px;padding:11px;border:1px solid rgba(190,140,30,.28);border-radius:13px;background:rgba(255,248,226,.55)}
+.group-action-title{display:flex;align-items:center;gap:5px;margin:0;font-size:11px;font-weight:600;color:#8a6510}
+.group-action-lion .group-action-grid{margin-top:9px}
+.group-action-lion .group-action-button{border-color:rgba(190,140,30,.28);background:#fffaf0}
 .group-hint{display:flex;align-items:flex-start;gap:5px;margin:10px 0 0;color:var(--muted);font-size:10px;line-height:1.5}
 .group-hint svg{flex:none;margin-top:1px}
 .group-hint.movement-hint{margin:0;font-size:11px}
