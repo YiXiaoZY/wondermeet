@@ -1,13 +1,13 @@
 ﻿<script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Goal,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Unlock,Video} from 'lucide-vue-next'
+import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Goal,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Sparkles,Unlock,Video} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api,apiBase} from '../api'
 import type {ControlCommandResult,ControlSession,ControlStatus,Robot} from '../api'
 
 type Direction='forward'|'backward'|'left'|'right'|'turn_left'|'turn_right'
-type RobotState='stand'|'unlock'|'lock'|'crouch'|'soccer'
+type RobotState='stand'|'unlock'|'lock'|'crouch'|'soccer'|'lion'
 
 const props=defineProps<{robot:Robot}>()
 const emit=defineEmits<{(e:'close'):void}>()
@@ -47,9 +47,9 @@ const stateClass=computed(()=>session.value?(status.value?.enabled?'is-live':'is
 const moveBusy=computed(()=>!session.value||!status.value?.enabled)
 
 const directionLabels:Record<Direction,string>={forward:'前进',backward:'后退',left:'左移',right:'右移',turn_left:'左转',turn_right:'右转'}
-const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式'}
+const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式',lion:'舞狮模式'}
 // 图标跟着状态走：后端决定有哪些状态和顺序，这里只负责画。
-const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal}
+const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal,lion:Sparkles}
 const keyMap:Record<string,Direction>={w:'forward',s:'backward',a:'left',d:'right',q:'turn_left',e:'turn_right'}
 
 function operatorName(){return (localStorage.getItem('wm-user')||'本机操作员').trim().slice(0,32)}

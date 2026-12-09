@@ -263,18 +263,21 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
     assert status['supported'] is True
     assert status['online'] is True
     capabilities = status['capabilities']
-    # K1 没有 waist、也没有可用的 lie-down，暴露四个 RobotMode 键。
-    # 顺序跟遥控器一致：阻尼 → 准备 → 行走 → 足球。
-    assert capabilities['states'] == ['lock', 'stand', 'unlock', 'soccer']
+    # K1 没有 waist、也没有可用的 lie-down，暴露四个 RobotMode 键 + 舞狮模式。
+    # 顺序跟遥控器一致：阻尼 → 准备 → 行走 → 足球 → 舞狮。
+    assert capabilities['states'] == ['lock', 'stand', 'unlock', 'soccer', 'lion']
     assert capabilities['state_labels'] == {
-        'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式', 'soccer': '足球模式',
+        'lock': '阻尼模式', 'stand': '准备模式', 'unlock': '行走模式',
+        'soccer': '足球模式', 'lion': '舞狮模式',
     }
-    # 遥控器按键提示（用户确认：L2+Start 准备 / R2+A 行走 / L2+Back 阻尼 / LT+A 足球）。
+    # 遥控器按键提示（用户确认：L2+Start 准备 / R2+A 行走 / L2+Back 阻尼 / LT+A 足球 /
+    # L2+R2+UP 舞狮模式）。
     assert capabilities['state_keys'] == {
         'stand': 'L2 + Start',
         'unlock': 'R2 + A',
         'lock': 'L2 + Back',
         'soccer': 'LT + A',
+        'lion': 'L2 + R2 + UP',
     }
     # 只放行有确定 SDK 调用的动作；踢球类只在足球模式下可用。
     assert [item['id'] for item in capabilities['actions']] == [
@@ -328,6 +331,13 @@ def test_booster_k1_capabilities_match_the_confirmed_actions(client, publisher):
         })
         assert lion.status_code == 200, lion.text
         assert decode_booster(publisher.messages[-1][1])['command']['action_id'] == action_id
+
+    # 舞狮模式状态键：平台只校验白名单并发布，机器人桥注入 L2+R2+UP。
+    lion_state = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'state', 'state': 'lion',
+    })
+    assert lion_state.status_code == 200, lion_state.text
+    assert decode_booster(publisher.messages[-1][1])['command']['state'] == 'lion'
 
     # 足球模式状态键与两个踢球动作都要能通过平台校验并发布出去。
     soccer = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={

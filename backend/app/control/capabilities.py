@@ -21,22 +21,24 @@ ACTION_SPECS = (
 # K1 has no waists and no supported lie-down; its state keys map to Booster's
 # RobotMode instead of a Hightorque FSM code. ``mode`` tells the console which
 # state an action needs, so the buttons can be grouped.
-# 顺序即控制台按钮顺序，按遥控器的升级顺序排：阻尼 → 准备 → 行走 → 足球。
-BOOSTER_STATES = ('lock', 'stand', 'unlock', 'soccer')
+# 顺序即控制台按钮顺序，按遥控器的升级顺序排：阻尼 → 准备 → 行走 → 足球 → 舞狮。
+BOOSTER_STATES = ('lock', 'stand', 'unlock', 'soccer', 'lion')
 BOOSTER_STATE_LABELS = {
     'lock': '阻尼模式',
     'stand': '准备模式',
     'unlock': '行走模式',
     'soccer': '足球模式',
+    'lion': '舞狮模式',
 }
 # 遥控器上的对应按键（用户确认）：L2 + Back 阻尼 / L2 + Start 准备 / R2 + A 行走 /
-# 行走中 LT + A 切足球模式。只用于在控制台按钮上提示操作员，平台不理解按键本身，
-# 也不做模式互锁——模式切换的合法性交给控制桥的 RobotMode 状态机兜底。
+# 行走中 LT + A 切足球模式，舞狮模式 L2 + R2 + UP。只用于在控制台按钮上提示操作员，
+# 平台不理解按键本身，也不做模式互锁——模式切换的合法性交给控制桥的状态机兜底。
 BOOSTER_STATE_KEYS = {
     'stand': 'L2 + Start',
     'unlock': 'R2 + A',
     'lock': 'L2 + Back',
     'soccer': 'LT + A',
+    'lion': 'L2 + R2 + UP',
 }
 BOOSTER_ACTION_SPECS = (
     # 起身本身在准备模式触发，进入行走是执行结果，不是前置条件，所以 mode 仍是 prepare。
