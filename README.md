@@ -10,8 +10,9 @@
 - 删除设备：进入设备详情后点底部「移除设备」并确认。删除会同时清除该设备的采集历史（缓存位），释放编号与 IP + 端口占用，数据库开启了增量自动回收，腾出的页会归还文件，可立即用同一编号重新添加。
 - 修改设备信息：添加设备后，进入设备详情点「设备名称」或「设备型号」右侧的「修改」；名称最多 60 字，型号最多 40 字（高擎可选 Mini Hi / Mini Hi_Plus / Mini Pi / Mini Pi+，也可手输），编号、IP、端口等登记信息固定不变，修改不影响采集。
 - 接管控制台：设备详情内点「进入控制台」，用 W/A/S/D 前后左右、Q/E 左右转，移动固定使用机器人默认速度，松开按键即停止；高擎机器人额外提供站立 / 解锁 / 锁定 / 蹲下四个状态键、动作按钮（当前示例为「跳舞1」，Mini Pi 型号没有动作库，按钮按型号隐藏）和急停。动作也可以由机器人侧手柄 `LT + RT + 十字键上` 触发，但手柄识别需在机器人侧实现。平台侧接口已接通但默认关闭，需在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1`；机器人侧控制桥尚未实现。
+- 定时任务：把控制台支持的状态切换和动作编成时间线，用开关控制运行，支持单机与群控；动作库由后端白名单下发，可拖动排序、设置每一步的收尾等待、重复轮次和轮次间隔。打开开关立即执行，关闭即停止并释放控制权；任务跑完或失败后开关自动关闭，避免任务一直挂着。详见 [定时任务（动作编排）](docs/scheduled-tasks.md)。
 - G1 只读采集服务协议与后台自动轮询（每 3 秒），接口校验协议、品牌、型号、编号和采集时间。
-- 设备与采集记录持久化到 SQLite；每台设备最多保留 1000 条记录，界面显示最近 30 条。
+- 设备与采集记录持久化到 SQLite；遥测到达时立即更新最新快照，历史超量记录在 15 秒内批量裁剪到最近 1000 条，界面显示最近 30 条。
 - 演示数据需要主动点「体验演示」载入，所有演示设备均带「演示」标识；可单独清除，不影响真实设备。默认数据库为空。
 - 监控点位添加、删除、持久化与视频占位。没有连接视频流，不显示虚假的摄像头在线状态。
 - 我的页面：工作人员名称、本地连接设置、接入帮助、数据说明、退出 / 进入本地工作台。工作人员名称仅存在当前浏览器，不是正式账号认证。
@@ -29,7 +30,7 @@ start.sh        单一端口启动，后端同时提供已构建的前端
 
 本阶段采用 SQLite，免装数据库即可在个人电脑运行。后续设备规模扩大时可迁移 PostgreSQL；MQTT 作为可选的状态上传链路，未启用时仍可使用原有 HTTP 采集服务。前端与后端走 `/api/v1`，不直接访问机器人的 DDS 网络。
 
-品牌和型号接入集中在 `backend/app/brands/` 对应的品牌文件，遥测协议与传输在 `backend/app/telemetry/`，设备登记与数据写入在 `backend/app/robots/`。并行运行开发实例时，每个实例使用自己的 `WONDERMEET_DATA_DIR` 和 HTTP 端口；共用 MQTT Broker 时，可给测试桥与对应实例配置独立的话题前缀。测试也可以通过 `create_app(Settings(...))` 注入独立配置。更多开发说明见 [CLAUDE.md](CLAUDE.md)。
+品牌和型号接入集中在 `backend/app/brands/` 对应的品牌文件，遥测协议与传输在 `backend/app/telemetry/`，设备登记与数据写入在 `backend/app/robots/`，定时任务编排与执行在 `backend/app/schedules/`。并行运行开发实例时，每个实例使用自己的 `WONDERMEET_DATA_DIR` 和 HTTP 端口；共用 MQTT Broker 时，可给测试桥与对应实例配置独立的话题前缀。测试也可以通过 `create_app(Settings(...))` 注入独立配置。更多开发说明见 [CLAUDE.md](CLAUDE.md)。
 
 ### 高擎 Mini Hi 接入
 
@@ -49,6 +50,15 @@ start.sh        单一端口启动，后端同时提供已构建的前端
 - MQTT：平台向 `wondermeet/robot/<device_number>/control` 发布 QoS 1 消息，外层仍是 `{payload, signature}` HMAC-SHA256 信封；内层 `schema=wondermeet.control.v1`，`command` 含 `session_id/sequence/action/direction|state|action_id/speed/issued_at/expires_at`。`move` 800 ms 过期，`state` 30 秒，`stop` 5 秒，一次性 `action` 10 秒；`action_id` 只来自能力白名单。
 - 安全：会话只授权指令，不维持运动；松开按键、页面隐藏、关闭页面和断网都会停止。`stop` 不要求有效会话，平台侧始终接受。控制消息与遥测使用同一品牌密钥，但走独立话题和独立 MQTT 客户端。
 - 控制桥要求：只订阅 `.../control`，验签后按 `expires_at` 丢弃过期指令；`move` 必须带看门狗，超过 800 ms 没有新指令就停；`stop` 最高优先级；不要把这部分逻辑塞进只读遥测节点。
+
+### 定时任务（平台侧）
+
+定时任务在控制台能力之上做时间编排：机器人页面右上角「定时任务」打开编辑器，群控弹窗和单机控制台里也能带着当前品牌/型号/机器人直接进入。动作库来自后端 `GET /api/v1/schedules/catalog`，只包含 `backend/app/control/capabilities.py` 白名单里的状态和动作，可以拖动排序、给每一步加收尾等待，并设置重复次数和轮次间隔。任务用开关控制：打开立即执行，关闭立即停止并释放租约；保存编排本身不会启动任务。运行中会显示本轮剩余时间、已用/预计时长和时间进度条，无限循环每轮结束自动重置。
+
+- 单机模式只选一台机器人，执行期间建立控制租约并心跳，结束、失败或手动停止时释放租约并补发 `stop`。
+- 群控模式要求同品牌同型号、最多 32 台，整批预检通过后逐台发布，结束或失败时对已发过指令的机器人补发 `stop`。
+- `repeat_count=0` 表示一直循环到关闭开关；普通任务执行完自动关闭开关，重新打开即可再跑。控制通道未连接时打开开关，任务保持 `pending` 且开关保持打开，通道恢复后自动开始。
+- 接口：`GET /api/v1/schedules/catalog`、`GET/POST /api/v1/schedules`、`GET/PUT/DELETE /api/v1/schedules/{id}`、`POST /api/v1/schedules/{id}/start|stop`。数据模型、K1 舞狮示例和安全限制见 [定时任务（动作编排）](docs/scheduled-tasks.md)。
 
 ### Booster K1 接入
 
@@ -106,7 +116,7 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 接管控制台里的「前视画面」不走场馆摄像头，而是由机器人侧的独立推帧桥把 JPEG 帧推给平台；平台只在内存里保留每台设备最新一帧，多开浏览器也只占一份带宽。协议细节见 `docs/robot-camera-channel.md`。
 
 - 推帧：`POST /api/v1/robots/{device_number}/camera/frames`，`Content-Type: image/jpeg`，头带 `X-Bridge-Token`（与遥测同一个 bridge token）和 `X-Device-Number`；单帧 ≤ 1 MiB、每台上限 30 fps，成功返回 `202`。
-- 读取：`GET .../camera`（状态）、`.../camera/snapshot`（单帧，无帧 204）、`.../camera/stream`（MJPEG）。超过 5 s 没有新帧视为断流，前端显示占位并自动重连。MJPEG 默认 20 fps，可用 `WONDERMEET_STREAM_FPS` 调（1–30，非数字退回 20），改完重启后端。
+- 读取：`GET .../camera`（状态）、`.../camera/snapshot`（单帧，无帧 204）、`.../camera/stream`（MJPEG）。控制台每 20 秒查询相机状态；超过 5 s 没有新帧视为断流，前端显示占位并按 20 秒间隔重查状态。MJPEG 默认 20 fps，可用 `WONDERMEET_STREAM_FPS` 调（1–30，非数字退回 20），改完重启后端。
 - 机器人侧（K1）：`booster@192.168.1.127:/home/booster/wondermeet_camera`，订阅 `/boostercamera/head/rgb`（NV12 544×448），8 fps、JPEG q70 约 37 KB/帧；`bash run.sh` 启动，`bash run.sh --dry-run --max-frames 3 --save-first /tmp/k1.jpg` 可离线自测。
 - 视频不落盘、不录像；推帧桥只发 HTTP，不订阅控制话题，控制链路和急停不受影响。
 - 自检：平台更新后 `GET /api/v1/robots/K1-002/camera` 返回 `available:true`、`width/height`，接管面板「前视画面」出图。
@@ -330,6 +340,11 @@ GET http://采集主机IP:8091/v1/state
 | POST | `/api/v1/robots/{id}/refresh` | 立即查询采集服务 |
 | GET | `/api/v1/robots/{id}/telemetry?limit=30` | 采集历史 |
 | POST | `/api/v1/robots/{id}/telemetry` | 推送状态，需 `X-Bridge-Token` |
+| GET | `/api/v1/schedules/catalog?brand=booster` | 定时任务可选型号、机器人和动作/状态白名单 |
+| GET / POST | `/api/v1/schedules` | 定时任务列表 / 新建 |
+| GET / PUT / DELETE | `/api/v1/schedules/{id}` | 定时任务详情 / 替换 / 删除 |
+| POST | `/api/v1/schedules/{id}/start` | 打开开关并执行定时任务 |
+| POST | `/api/v1/schedules/{id}/stop` | 关闭开关、停止并停用定时任务 |
 | POST / DELETE | `/api/v1/demo` | 载入 / 清除演示 |
 | GET / POST | `/api/v1/cameras` | 监控点位 |
 | DELETE | `/api/v1/cameras/{id}` | 删除监控点位 |

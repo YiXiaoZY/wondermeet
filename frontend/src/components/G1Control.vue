@@ -260,7 +260,7 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <Modal :title="`宇树 G1 控制 · ${robot.name}`" :subtitle="`${robot.model} · ${robot.number} · 独立控制通道`" wide @close="requestClose">
+  <Modal :title="`宇树 G1 控制 · ${robot.name}`" :subtitle="`${robot.model} · ${robot.number} · 独立控制通道`" class="control-modal" fullscreen @close="requestClose">
     <div class="g1-panel">
       <div class="control-head">
         <div class="control-state" :class="stateClass"><span class="status-dot"></span><strong>{{headline}}</strong><span>{{detail}}</span></div>

@@ -1,7 +1,7 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CircleStop,Gamepad2,Goal,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Sparkles,Unlock,Video} from 'lucide-vue-next'
+import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,CalendarClock,CircleStop,Gamepad2,Goal,Keyboard,LoaderCircle,Lock,Move3d,OctagonX,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Sparkles,Unlock,Video} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api,apiBase} from '../api'
 import type {ControlCommandResult,ControlSession,ControlStatus,Robot} from '../api'
@@ -10,7 +10,7 @@ type Direction='forward'|'backward'|'left'|'right'|'turn_left'|'turn_right'
 type RobotState='stand'|'unlock'|'lock'|'crouch'|'soccer'|'lion'
 
 const props=defineProps<{robot:Robot}>()
-const emit=defineEmits<{(e:'close'):void}>()
+const emit=defineEmits<{(e:'close'):void;(e:'schedule',robotId:string):void}>()
 
 const status=ref<ControlStatus|null>(null),session=ref<ControlSession|null>(null)
 const statusLoading=ref(true),busy=ref(false),sendingState=ref(false),error=ref(''),hint=ref('')
@@ -283,6 +283,25 @@ async function releaseAndClose(){
 
 function requestClose(){void releaseAndClose()}
 
+// 进入定时任务前先结束接管，避免人工租约和到点执行互相抢占。
+async function scheduleAndClose(){
+  if(busy.value)return
+  const current=session.value
+  if(!current){emit('schedule',props.robot.id);return}
+  busy.value=true
+  stopMovement()
+  try{
+    try{await sendCommand('stop')}catch{}
+    await api(`/robots/${props.robot.id}/control/release`,{method:'POST',body:JSON.stringify({session_id:current.session_id})})
+  }catch{}
+  finally{
+    cleanupTimers()
+    session.value=null
+    busy.value=false
+    emit('schedule',props.robot.id)
+  }
+}
+
 function onKeyDown(event:KeyboardEvent){
   if(!session.value||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return
   const target=event.target as HTMLElement|null
@@ -336,7 +355,7 @@ function onCameraError(){
 onMounted(()=>{
   void reloadStatus()
   void reloadCamera()
-  cameraTimer=setInterval(()=>{void reloadCamera()},5000)
+  cameraTimer=setInterval(()=>{void reloadCamera()},20000)
   window.addEventListener('keydown',onKeyDown)
   window.addEventListener('keyup',onKeyUp)
   window.addEventListener('beforeunload',bestEffortStopAndRelease)
@@ -355,7 +374,7 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <Modal :title="`接管控制 · ${robot.name}`" :subtitle="`${robot.model} · ${robot.number}`" wide @close="requestClose">
+  <Modal :title="`接管控制 · ${robot.name}`" :subtitle="`${robot.model} · ${robot.number}`" class="control-modal" fullscreen @close="requestClose">
     <div class="control-panel">
       <div class="control-head">
         <div class="control-state" :class="stateClass">
@@ -363,7 +382,10 @@ onUnmounted(()=>{
           <strong>{{headline}}</strong>
           <span>{{detail}}</span>
         </div>
-        <span v-if="session" class="lease-count">接管剩余 <b>{{remaining}}</b> 秒</span>
+        <div class="control-head-tools">
+          <span v-if="session" class="lease-count">接管剩余 <b>{{remaining}}</b> 秒</span>
+          <button class="button secondary small-button" :disabled="busy" @click="scheduleAndClose"><CalendarClock :size="15"/>定时任务</button>
+        </div>
       </div>
 
       <div v-if="statusLoading" class="control-loading"><LoaderCircle class="spinning" :size="22"/>正在读取控制通道…</div>
@@ -571,6 +593,7 @@ onUnmounted(()=>{
 .control-state.is-blocked .status-dot{background:#d9a441}
 .lease-count{font-size:13px;color:var(--muted);white-space:nowrap}
 .lease-count b{color:var(--ink);font-size:17px;margin:0 2px}
+.control-head-tools{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap}
 .control-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:26px;color:var(--muted)}
 .control-alert{display:flex;align-items:flex-start;gap:11px;padding:13px 14px;border-radius:13px;background:#fff8ee;border:1px solid #f3dfbd;color:#8a5b13}
 .control-alert.warning{background:#fff4f1;border-color:#f5d2c9;color:#a14332}
@@ -654,10 +677,37 @@ onUnmounted(()=>{
   cursor:not-allowed;
 }
 .camera-card{grid-column:1/-1}
-.camera-frame{position:relative;margin-top:12px;border-radius:12px;overflow:hidden;background:#0f1a1e;aspect-ratio:544/448;display:flex;align-items:center;justify-content:center}
+.camera-frame{position:relative;margin-top:12px;border-radius:12px;overflow:hidden;background:#0f1a1e;aspect-ratio:544/448;max-height:44dvh;display:flex;align-items:center;justify-content:center}
 .camera-frame img{width:100%;height:100%;object-fit:contain;display:block}
 .camera-placeholder{display:flex;flex-direction:column;align-items:center;gap:8px;color:#8fb0b9;font-size:12px;text-align:center;padding:0 20px}
 .camera-note{display:flex;align-items:center;gap:6px;margin:9px 0 0;font-size:10px;color:var(--muted)}
+@media (min-width: 1000px){
+  .control-panel { gap: 10px; }
+  .takeover-bar { padding: 10px 14px; }
+  .control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.2fr); }
+  .control-card { padding: 12px; }
+  .dpad { grid-template-rows: repeat(3, 50px); margin: 10px 0 8px; }
+  .state-grid { margin: 10px 0 8px; }
+  .state-button, .rotate-button { padding: 7px 8px; }
+  .movement-note { margin-top: 8px; }
+  .camera-card { grid-column: auto; }
+  .camera-frame { flex: 1; min-height: 150px; max-height: 30dvh; }
+  .action-card {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px 16px;
+  }
+  .action-card > header, .action-card > .movement-note { grid-column: 1 / -1; }
+  .action-card > .action-group, .action-card > .head-control,
+  .action-card > .movement-note { margin: 0; }
+  .action-grid { grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }
+  .action-button { padding: 8px; }
+}
+@media (min-width: 1200px){
+  .action-card { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .action-grid { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
+}
 @media (max-width:720px){
   .control-grid{grid-template-columns:1fr}
   .dpad{grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px)}

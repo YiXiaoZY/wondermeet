@@ -24,6 +24,14 @@
 .demo-settings summary, .diagnostic-details summary { cursor: pointer; padding: 9px 0; }
 .demo-settings > div { display: flex; align-items: center; gap: 18px; padding-top: 8px; }
 .diagnostic-details p { line-height: 1.8; padding: 5px 0; }
+.modal.robot-detail {
+  width: calc(100% - 40px);
+  max-width: 920px;
+  max-height: calc(100dvh - 40px);
+}
+@media (max-width: 720px) {
+  .modal.robot-detail { width: calc(100% - 24px); max-height: calc(100dvh - 24px); }
+}
 .login-story-copy { position: relative; }
 .login-story-copy h1 { position: relative; z-index: 1; }
 .login-robot-photo { display: block; height: 360px; max-width: 100%; object-fit: contain; margin: 25px auto 0; border-radius: 26px; box-shadow: 0 18px 44px rgba(52, 95, 80, .12); }

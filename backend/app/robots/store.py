@@ -11,6 +11,9 @@ from ..snapshots import Snapshot
 from .models import RobotCreate, RobotUpdate
 
 
+TELEMETRY_HISTORY_LIMIT = 1000
+
+
 class RobotNotFound(LookupError):
     pass
 
@@ -126,10 +129,17 @@ class RobotStore:
         """, (encoded, time.time(), received_at, robot_id))
         db.execute('INSERT INTO telemetry(robot_id,received_at,payload) VALUES (?,?,?)',
                    (robot_id, received_at, encoded))
-        db.execute("""
-            DELETE FROM telemetry WHERE robot_id=? AND id NOT IN
-              (SELECT id FROM telemetry WHERE robot_id=? ORDER BY id DESC LIMIT 1000)
-        """, (robot_id, robot_id))
+
+    def trim_telemetry_history(self):
+        with self.database.connect(write_lock=True) as db:
+            robot_ids = db.execute('SELECT id FROM robots').fetchall()
+            removed = 0
+            for row in robot_ids:
+                removed += db.execute("""
+                    DELETE FROM telemetry WHERE robot_id=? AND id NOT IN
+                      (SELECT id FROM telemetry WHERE robot_id=? ORDER BY id DESC LIMIT ?)
+                """, (row['id'], row['id'], TELEMETRY_HISTORY_LIMIT)).rowcount
+        return removed
 
     def save_snapshot(self, robot_id: str, snapshot: Snapshot):
         with self.database.connect(write_lock=True) as db:
