@@ -11,10 +11,11 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `backend/app/robots/` — 设备登记、状态视图与 SQLite 存储。设备及遥测缓存由同一个存储模块管理，删除和写入使用事务。
 - `backend/app/telemetry/` — MQTT 验签、密钥选择、订阅传输（Python paho 或 C++ 接收进程）、旧 HTTP 采集和遥测路由。共享遥测模型 `Snapshot` 在 `backend/app/snapshots.py`。
 - `backend/app/control/` — 单机接管、群控、能力/动作白名单、会话租约和独立 MQTT 控制发布。
+- `backend/app/schedules/` — 定时任务：动作/状态时间线、单机与群控执行、循环/停止/运行日志，SQLite 持久化。
 - `backend/app/cameras.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
-- `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`。
-- `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`。
-- `docs/` — 控制通道、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
+- `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`，定时任务测试在 `backend/tests/test_schedules.py`。
+- `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`，定时任务编辑器为 `SchedulePanel.vue`。
+- `docs/` — 控制通道、定时任务、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
 - `bridge/ros2_ws/src/wondermeet_g1_mqtt/` — 宇树 G1 发送节点 + 平台端 `mqtt_receiver_node`。
 - `bridge/ros2_ws/src/wondermeet_booster_mqtt/` — Booster K1 发送节点（只在机器人上编译，依赖厂商 `booster_interface`）。
 - `bridge/ros2_ws/src/unitree_hg/` — 宇树消息覆盖包。
@@ -28,6 +29,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 .\stop.ps1                                            # 停止
 .\.venv-win\Scripts\python.exe -m pytest backend\tests -q
 .\.venv-win\Scripts\python.exe -m pytest backend\tests\test_control.py -q   # 控制/群控专项
+.\.venv-win\Scripts\python.exe -m pytest backend\tests\test_schedules.py -q # 定时任务专项
 cd frontend; npm run build                            # 改前端后重建，再重启后端
 .\.venv-win\Scripts\python.exe scripts\publish_test_telemetry.py --count 3   # 无机器人自测
 ```
@@ -67,6 +69,7 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
   K1 `get-up/handshake/wave/cancel/lion-prepare/lion-walk/lion-show-1/lion-show-2/kick/power-kick`，
   其中 `kick/power-kick` 只在足球模式下可用，舞狮四步在控制台单独分组（先准备，再行走/表演）。
 - 单机接管单会话、带心跳；群控不建租约，一次预检全部通过后逐台发布，`session_id` 以 `group-` 开头，结果只表示平台已发布，不代表机器人已执行。群控对高擎与 Booster K1 开放（名单是 `backend/app/control/capabilities.py` 的 `GROUP_BRANDS`，新增品牌要显式登记），支持统一状态（K1 为阻尼/准备/行走/足球/舞狮模式，`state_labels` 由后端下发）、动作白名单和左转/右转；左转/右转按住发 `move`、松开发 `stop`，不需要二次确认，前后左右运动仍只在单机控制台。
+- 定时任务：`GET /api/v1/schedules/catalog`、`GET/POST /api/v1/schedules`、`GET/PUT/DELETE /api/v1/schedules/{id}`、`POST .../start|stop`。任务用开关控制，打开立即执行、关闭立即停止；动作/状态从 `capabilities.py` 白名单下发；单机建租约并心跳，群控复用 `group-<token>` 会话；结束/失败/手动停止都会补发 `stop`，任务完成后开关自动关闭。控制通道未连接时打开开关保持 `pending`，通道恢复后自动开始，不消耗轮次。动作可带预计 `duration`，定时任务据此等待舞蹈/表演跳完；平台没有完成回执，`duration` 是经验值。细节见 `docs/scheduled-tasks.md`。
 - 机器人侧必须由独立控制桥订阅 `.../control`、验签并执行；`bridge/ros1_ws` 仍是只读遥测桥，不包含控制订阅。接口细节见 `docs/robot-control-channel.md`，机器人侧动作接入见 `docs/robot-side-action-requirements.md`。
 
 ## 机器人
@@ -84,7 +87,8 @@ RELIABLE + TRANSIENT_LOCAL。构建 `bash build_booster.sh`，运行 `bash start
 ## 规则
 
 - **遥测桥只读，控制桥独立**：遥测节点只订阅状态话题，绝不发布控制 / 运动 / RPC 请求话题（如 K1 的 `*Req`、`/joint_ctrl`，G1 的 lowcmd）；控制指令只能由独立控制桥订阅 `.../control` 后执行，不要把控制订阅混入遥测桥。
-- 控制/群控只能下发 `backend/app/control/capabilities.py` 登记的状态和动作白名单，不在前端或机器人侧硬编码未登记动作。
+- 控制/群控/定时任务只能下发 `backend/app/control/capabilities.py` 登记的状态和动作白名单，不在前端或机器人侧硬编码未登记动作。
+- 定时任务同样只走独立控制话题，不能因为「定时」就绕过租约、群控预检或 `stop` 安全规则；新增品牌要显式登记控制能力与群控名单后才能出现在定时任务动作库。
 - 密钥只放 `.env`（已 gitignore）和机器人的 600 权限文件；不要写进源码、YAML、启动参数、日志或 MQTT 报文，也不要在终端输出里打印。
 - 机器人上的 `config/*.yaml`（设备编号、Broker 地址）由用户维护，改动前先确认。
 - 健康/故障映射只用实机核对过的字段；含义不确定的保持 `unknown` 或原样上报原始码。

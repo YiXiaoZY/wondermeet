@@ -79,6 +79,9 @@ class ControlAction(BaseModel):
     # 动作需要的机器人模式与前端分组（K1 舞狮），与单机控制台读的是同一个白名单。
     mode: str | None = None
     group: str | None = None
+    # 自执行动作（舞蹈/起身等）的预计耗时，供定时任务决定何时接下一步；0 表示
+    # 瞬时或持续运动。平台没有完成回执，这是经验值，不是机器人 ACK。
+    duration: float | None = None
 
 
 class GroupStateCommand(BaseModel):

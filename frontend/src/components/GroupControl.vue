@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import type {Component} from 'vue'
-import {ArrowDown,Check,Gamepad2,Goal,LoaderCircle,Lock,Move3d,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Sparkles,Unlock,Users,X} from 'lucide-vue-next'
+import {ArrowDown,CalendarClock,Check,Gamepad2,Goal,LoaderCircle,Lock,Move3d,PersonStanding,RotateCcw,RotateCw,ShieldAlert,ShieldCheck,Sparkles,Unlock,Users,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api} from '../api'
-import type {GroupCommand,GroupCommandResult,GroupControlStatus,GroupModel,GroupRobot,GroupTurnDirection,Robot} from '../api'
+import type {GroupCommand,GroupCommandResult,GroupControlStatus,GroupModel,GroupRobot,GroupTurnDirection,Robot,ScheduleSeed} from '../api'
 
 // 品牌页 → 「群控」 把同一品牌下的多台机器人一起驱动。平台只对登记了群控适配器
 // 的品牌开放（高擎、Booster K1），App.vue 按同一份名单显示入口。
 const props=defineProps<{robots:Robot[];brand:string;brandName:string}>()
-const emit=defineEmits<{(e:'close'):void}>()
+const emit=defineEmits<{(e:'close'):void;(e:'schedule',seed:ScheduleSeed):void}>()
 
 const loading=ref(true)
 const status=ref<GroupControlStatus|null>(null)
@@ -188,6 +188,16 @@ function robotName(id:string){
 
 function operatorName(){
   return (localStorage.getItem('wm-user')||'本机操作员').trim().slice(0,32)
+}
+
+// 把当前型号和选中的机器人带到定时任务面板，用户继续编排动作时间线。
+function openSchedule(){
+  if(sending.value||turning.value||!activeModel.value||!selectedRobots.value.length)return
+  emit('schedule',{
+    brand:props.brand,
+    model:activeModel.value.model,
+    robotIds:selectedRobots.value.map(item=>item.id),
+  })
 }
 
 function modelOnlineCount(item:GroupModel){
@@ -399,6 +409,11 @@ onUnmounted(()=>{
             <button class="text-button" :disabled="!selectable.length||sending" @click="toggleAll">{{allSelected?'取消全选':'全选在线设备'}}</button>
           </div>
 
+          <div class="group-schedule-row">
+            <span><CalendarClock :size="16"/>把当前选中的群控动作编排成定时任务</span>
+            <button class="text-button" :disabled="!selectedRobots.length||sending||!!turning" @click="openSchedule">去设置<CalendarClock :size="14"/></button>
+          </div>
+
           <div class="group-robot-list">
             <label v-for="robot in robotsInModel" :key="robot.id" class="group-robot" :class="{disabled:!robot.selectable}">
               <input type="checkbox" :checked="selected.includes(robot.id)" :disabled="!robot.selectable||sending||!!turning" @change="toggle(robot.id)"/>
@@ -528,6 +543,9 @@ onUnmounted(()=>{
 .group-summary>div{display:flex;flex-direction:column;gap:2px;min-width:0}
 .group-summary strong{font-size:14px;color:var(--ink)}
 .group-summary span{font-size:11px;color:var(--muted)}
+.group-schedule-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;border:1px dashed #d6e8e2;border-radius:10px;background:#f8fcfa;color:#6f8a80;font-size:10.5px;flex-wrap:wrap}
+.group-schedule-row>span{display:flex;align-items:center;gap:5px;min-width:0}
+.group-schedule-row .text-button{flex:none;color:#12856f}
 .group-robot-list{display:flex;flex-direction:column;gap:6px;max-height:245px;overflow:auto;padding:2px}
 .group-robot{display:flex;align-items:center;gap:9px;padding:9px 10px;border:1px solid var(--border);border-radius:11px;background:#fff;cursor:pointer;min-width:0}
 .group-robot:hover{border-color:#c9e5de;background:#fbfefd}

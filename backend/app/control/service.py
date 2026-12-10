@@ -89,6 +89,10 @@ class ControlService:
         return self.configured and self.publisher is not None
 
     @property
+    def channel_connected(self) -> bool:
+        return self._channel_connected()
+
+    @property
     def lease_seconds(self) -> int:
         return max(5, min(120, int(self.settings.control_lease_seconds)))
 

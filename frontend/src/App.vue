@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {ref,computed,onMounted,onUnmounted} from 'vue'
-import {ArrowUpRight,ArrowLeft,ArrowRight,Plus,Search,WifiOff,ChevronRight,ChevronDown,LayoutGrid,Cctv,UserRound,Settings2,LogOut,Bell,RefreshCw,Activity,ShieldCheck,BatteryMedium,MapPin,Box,Radio,Thermometer,Clock3,CheckCheck,Info,Trash2,LoaderCircle,Network,FlaskConical,TriangleAlert,PlugZap,Pencil,Gamepad2,Users} from 'lucide-vue-next'
+import {ArrowUpRight,ArrowLeft,ArrowRight,Plus,Search,WifiOff,ChevronRight,ChevronDown,LayoutGrid,Cctv,UserRound,Settings2,LogOut,Bell,RefreshCw,Activity,ShieldCheck,BatteryMedium,MapPin,Box,Radio,Thermometer,Clock3,CheckCheck,Info,Trash2,LoaderCircle,Network,FlaskConical,TriangleAlert,PlugZap,Pencil,Gamepad2,Users,CalendarClock} from 'lucide-vue-next'
 import {api,apiBase} from './api'
-import type {Brand,Robot,Camera} from './api'
+import type {Brand,Robot,Camera,ScheduleSeed} from './api'
 import unitreePhoto from './assets/robots/unitree.webp'
 import hightorquePhoto from './assets/robots/hightorque.webp'
 import futureDynamicsPhoto from './assets/robots/future-dynamics.webp'
@@ -14,6 +14,7 @@ import Modal from './components/Modal.vue'
 import G1Control from './components/G1Control.vue'
 import RobotControl from './components/RobotControl.vue'
 import GroupControl from './components/GroupControl.vue'
+import SchedulePanel from './components/SchedulePanel.vue'
 
 const brandPhotos:Record<string,{src:string;alt:string}>={
   unitree:{src:unitreePhoto,alt:'宇树 G1 机器人'},
@@ -27,7 +28,7 @@ const brandPhotos:Record<string,{src:string;alt:string}>={
 type Tab='robots'|'cameras'|'profile'
 const tab=ref<Tab>('robots'),brandId=ref(''),brands=ref<Brand[]>([]),robots=ref<Robot[]>([]),cameras=ref<Camera[]>([])
 const loading=ref(true),refreshing=ref(false),backendOnline=ref(false),error=ref(''),search=ref(''),filter=ref('all'),lastSync=ref('')
-const modal=ref<'robot'|'camera'|'settings'|'history'|null>(null),detailId=ref(''),controlId=ref(''),groupOpen=ref(false),submitting=ref(false),formError=ref('')
+const modal=ref<'robot'|'camera'|'settings'|'history'|null>(null),detailId=ref(''),controlId=ref(''),groupOpen=ref(false),scheduleOpen=ref(false),scheduleSeed=ref<ScheduleSeed|null>(null),submitting=ref(false),formError=ref('')
 const toast=ref(''),toastTimer=ref<ReturnType<typeof setTimeout>>(),confirmDelete=ref(false)
 const demoLoading=ref(false),showLogin=ref(localStorage.getItem('wm-logged-out')==='1'),loginName=ref(localStorage.getItem('wm-user')||'场馆工作人员')
 const userName=ref(localStorage.getItem('wm-user')||'场馆工作人员'),historyRows=ref<{received_at:string;battery_percent:number|null;health_status:string;operating_state:string}[]>([])
@@ -64,11 +65,16 @@ const longTime=(s:string|null)=>s?new Date(s).toLocaleString('zh-CN',{hour12:fal
 // 未来动力 Vlai X1 只上报左右臂 leader/follower 关节角（弧度）与夹爪，没有电池/温度。
 const RAD2DEG=180/Math.PI
 const deg=(v:number)=>Math.round(v*RAD2DEG*10)/10
+const batteryPercent=(value:number|null|undefined)=>value==null||!Number.isFinite(value)?'--':value.toFixed(1)
 const armGroups=(r:Robot)=>{const arms=r.arms;if(!arms)return[];const out:{side:string;role:string;joints:number[];gripper:number|null;fresh:boolean|null}[]=[];for(const side of ['left','right'] as const){for(const role of ['leader','follower'] as const){const g=arms[side]?.[role];if(g)out.push({side:side==='left'?'左臂':'右臂',role:role==='leader'?'主臂':'从臂',joints:g.joints,gripper:g.gripper,fresh:g.fresh})}}return out}
 const armJointCount=(r:Robot)=>armGroups(r).reduce((n,g)=>n+g.joints.length,0)
 const batteryPacks=(r:Robot)=>[r.battery_1,r.battery_2].map((p,i)=>({label:`电池${i+1}`,percent:p?.charge_percent??null})).filter(p=>p.percent!=null)
 function notify(message:string){toast.value=message;clearTimeout(toastTimer.value);toastTimer.value=setTimeout(()=>toast.value='',3500)}
-function navigate(next:Tab,brand=''){listAll.value=false;window.location.hash=next==='robots'?(brand?`/brands/${brand}`:'/robots'):`/${next}`;tab.value=next;brandId.value=brand;search.value='';filter.value='all';detailId.value='';controlId.value='';groupOpen.value=false}
+function navigate(next:Tab,brand=''){listAll.value=false;window.location.hash=next==='robots'?(brand?`/brands/${brand}`:'/robots'):`/${next}`;tab.value=next;brandId.value=brand;search.value='';filter.value='all';detailId.value='';controlId.value='';groupOpen.value=false;scheduleOpen.value=false;scheduleSeed.value=null}
+function openSchedules(seed:ScheduleSeed|null=null){groupOpen.value=false;controlId.value='';scheduleSeed.value=seed;scheduleOpen.value=true}
+function scheduleFromGroup(seed:ScheduleSeed){groupOpen.value=false;openSchedules(seed)}
+function scheduleFromRobot(robotId:string){controlId.value='';openSchedules({robotIds:[robotId]})}
+function closeSchedules(){scheduleOpen.value=false;scheduleSeed.value=null}
 function syncHash(){const p=window.location.hash.replace(/^#[/]/,'').split('/');const next=p[0]==='cameras'?'cameras':p[0]==='profile'?'profile':'robots';const nextBrand=p[0]==='brands'?(p[1]||''):'';if(tab.value!==next||brandId.value!==nextBrand){search.value='';filter.value='all';listAll.value=false}tab.value=next;brandId.value=nextBrand}
 let loadSequence=0
 async function load(){const seq=++loadSequence;try{const [b,r,c]=await Promise.all([api<Brand[]>('/brands'),api<Robot[]>('/robots'),api<Camera[]>('/cameras')]);if(seq!==loadSequence)return;brands.value=b;robots.value=r;cameras.value=c;backendOnline.value=true;error.value='';lastSync.value=new Date().toLocaleTimeString('zh-CN',{hour12:false})}catch(e){if(seq!==loadSequence)return;backendOnline.value=false;error.value=e instanceof Error?e.message:'无法连接本地服务'}finally{if(seq===loadSequence)loading.value=false}void checkBuild()}
@@ -120,7 +126,7 @@ onUnmounted(()=>{clearInterval(poll);clearTimeout(toastTimer.value);window.remov
     <main class="main-content">
       <div v-if="!backendOnline&&!loading" class="connection-banner" role="alert"><WifiOff :size="18"/><div><strong>暂时无法连接本地服务</strong><span>设备数据可能已过期。请检查后端或配置服务地址。</span></div><button @click="openSettings">配置地址<ChevronRight :size="15"/></button></div>
       <template v-if="tab==='robots'">
-        <div class="page-heading"><div><div v-if="brandId" class="breadcrumb"><button @click="navigate('robots')">机器人</button><ChevronRight :size="13"/><span>{{selectedBrand?.name||brandId}}</span></div><h1>{{brandId?`${selectedBrand?.name||'品牌'}`:filter==='alerts'?'设备告警':filter==='online'?'在线设备':filter==='disconnected'?'待连接设备':filter==='pending'?'待接入设备':'机器人'}}<span v-if="brandId" class="heading-count">{{countBrand(brandId)}} 台设备</span></h1></div><div class="heading-actions"><button v-if="groupBrand(brandId)&&isList" class="button secondary group-entry-button" :disabled="!onlineBrand(brandId)" @click="groupOpen=true"><Users :size="18"/>群控<span class="group-count">{{onlineBrand(brandId)}}</span></button><button class="button primary" @click="openAdd"><Plus :size="18"/>添加设备</button></div></div>
+        <div class="page-heading"><div><div v-if="brandId" class="breadcrumb"><button @click="navigate('robots')">机器人</button><ChevronRight :size="13"/><span>{{selectedBrand?.name||brandId}}</span></div><h1>{{brandId?`${selectedBrand?.name||'品牌'}`:filter==='alerts'?'设备告警':filter==='online'?'在线设备':filter==='disconnected'?'待连接设备':filter==='pending'?'待接入设备':'机器人'}}<span v-if="brandId" class="heading-count">{{countBrand(brandId)}} 台设备</span></h1></div><div class="heading-actions"><button class="button secondary" @click="openSchedules(brandId?{brand:brandId}:null)"><CalendarClock :size="18"/>定时任务</button><button v-if="groupBrand(brandId)&&isList" class="button secondary group-entry-button" :disabled="!onlineBrand(brandId)" @click="groupOpen=true"><Users :size="18"/>群控<span class="group-count">{{onlineBrand(brandId)}}</span></button><button class="button primary" @click="openAdd"><Plus :size="18"/>添加设备</button></div></div>
         <template v-if="!isList">
           
           <section class="stats-grid" aria-label="设备概况"><button class="stat-card" @click="listAll=true;filter='all'"><span class="stat-icon blue"><Box :size="21"/></span><div><span class="stat-label">全部设备</span><strong>{{robots.length}}<small>台</small></strong></div><span class="stat-note">{{brands.length}} 个品牌</span></button><button class="stat-card" @click="filter='online'"><span class="stat-icon mint"><Radio :size="21"/></span><div><span class="stat-label">在线设备</span><strong>{{onlineCount}}<small>台</small></strong></div><span class="stat-note positive"><span class="status-dot"></span>实时同步</span></button><button class="stat-card" @click="filter='alerts'"><span class="stat-icon amber"><ShieldCheck :size="21"/></span><div><span class="stat-label">需要关注</span><strong>{{alertCount}}<small>台</small></strong></div><span class="stat-note">告警 / 故障</span></button><button class="stat-card" @click="filter='disconnected'"><span class="stat-icon slate"><PlugZap :size="21"/></span><div><span class="stat-label">待连接设备</span><strong>{{pendingCount}}<small>台</small></strong></div><span class="stat-note">等待有效状态</span></button></section>
@@ -129,7 +135,7 @@ onUnmounted(()=>{clearInterval(poll);clearTimeout(toastTimer.value);window.remov
           <div v-if="isList" class="filter-tabs"><button v-for="item in [{id:'all',label:'全部设备'},{id:'online',label:'在线'},{id:'alerts',label:'需要关注'},{id:'pending',label:'待接入'},{id:'disconnected',label:'待连接'},{id:'offline',label:'离线'}]" :key="item.id" :class="{active:filter===item.id}" @click="filter=item.id">{{item.label}}</button></div>
           <div v-if="loading" class="loading-state"><LoaderCircle class="spinning" :size="27"/><p>正在连接你的工作台…</p></div>
           <div v-else-if="!isList" class="brand-grid"><button v-for="brand in visibleBrands" :key="brand.id" class="brand-card" :class="brand.color" @click="navigate('robots',brand.id)"><div class="brand-visual" :class="'portrait-'+brand.id"><span v-if="brand.english" class="brand-word">{{brand.english}}</span><img v-if="brandPhotos[brand.id]" class="brand-photo" :src="brandPhotos[brand.id]?.src" :alt="brandPhotos[brand.id]?.alt" decoding="async"/><Box v-else class="brand-photo-placeholder" :size="64" stroke-width="1"/></div><div class="brand-body"><div class="brand-title"><h3>{{brand.name}}</h3><ArrowUpRight :size="19"/></div><div class="brand-footer"><span>{{countBrand(brand.id)}} 台设备<span class="footer-separator">/</span><span :class="{'positive':onlineBrand(brand.id)>0}">{{onlineBrand(brand.id)}} 台在线</span></span><span class="small-dot" :class="{connected:onlineBrand(brand.id)>0}"></span></div></div></button><div v-if="!visibleBrands.length" class="empty-search"><Search :size="28"/><p>没有找到匹配的品牌</p><button class="text-button" @click="search=''">清空搜索</button></div></div>
-          <div v-else-if="listedRobots.length" class="robot-grid"><button v-for="robot in listedRobots" :key="robot.id" class="device-card" :class="{ 'alarm-mode': robot.health_status==='fault' }" @click="detailId=robot.id;confirmDelete=false;renameOpen=false;renameError='';modelOpen=false;modelError=''" ><div class="device-card-top"><span class="device-avatar"><Box :size="25"/></span><span v-if="robot.health_status==='fault'" class="alarm-mode-badge"><TriangleAlert :size="12"/>告警模式</span><span class="status-badge" :class="backendOnline?robot.connection_status:'stale'"><span class="status-dot"></span>{{backendOnline?connectionText(robot.connection_status):'数据未同步'}}</span></div><div class="device-name-line"><h3>{{robot.name}}</h3><span v-if="robot.source==='demo'" class="demo-badge">演示</span></div><p class="device-subtitle">{{brandName(robot.brand)}} · {{robot.model}} <span>/</span> {{robot.number}}</p><div class="device-meta"><span><Network :size="14"/>{{robot.reported_ip||robot.ip}}</span><span><MapPin :size="14"/>{{robot.zone}}</span></div><div class="device-card-bottom"><span class="health-text" :class="backendOnline?robot.health_status:'unknown'"><ShieldCheck :size="15"/>{{backendOnline?healthText(robot.health_status):'健康未知'}}</span><span v-if="robot.brand==='future_dynamics'" class="battery-value"><Activity :size="18"/>双臂 {{armJointCount(robot)}} 轴</span><span v-else-if="robot.battery_percent!==null" class="battery-value" :class="{low:robot.battery_percent<30}"><BatteryMedium :size="18"/>{{robot.battery_percent}}%</span><span v-else class="muted small">等待状态<ChevronRight :size="13"/></span></div></button></div>
+          <div v-else-if="listedRobots.length" class="robot-grid"><button v-for="robot in listedRobots" :key="robot.id" class="device-card" :class="{ 'alarm-mode': robot.health_status==='fault' }" @click="detailId=robot.id;confirmDelete=false;renameOpen=false;renameError='';modelOpen=false;modelError=''" ><div class="device-card-top"><span class="device-avatar"><Box :size="25"/></span><span v-if="robot.health_status==='fault'" class="alarm-mode-badge"><TriangleAlert :size="12"/>告警模式</span><span class="status-badge" :class="backendOnline?robot.connection_status:'stale'"><span class="status-dot"></span>{{backendOnline?connectionText(robot.connection_status):'数据未同步'}}</span></div><div class="device-name-line"><h3>{{robot.name}}</h3><span v-if="robot.source==='demo'" class="demo-badge">演示</span></div><p class="device-subtitle">{{brandName(robot.brand)}} · {{robot.model}} <span>/</span> {{robot.number}}</p><div class="device-meta"><span><Network :size="14"/>{{robot.reported_ip||robot.ip}}</span><span><MapPin :size="14"/>{{robot.zone}}</span></div><div class="device-card-bottom"><span class="health-text" :class="backendOnline?robot.health_status:'unknown'"><ShieldCheck :size="15"/>{{backendOnline?healthText(robot.health_status):'健康未知'}}</span><span v-if="robot.brand==='future_dynamics'" class="battery-value"><Activity :size="18"/>双臂 {{armJointCount(robot)}} 轴</span><span v-else-if="robot.battery_percent!==null" class="battery-value" :class="{low:robot.battery_percent<30}"><BatteryMedium :size="18"/>{{batteryPercent(robot.battery_percent)}}%</span><span v-else class="muted small">等待状态<ChevronRight :size="13"/></span></div></button></div>
           <div v-else class="empty-state"><span class="empty-icon"><Box :size="31"/></span><h3>{{search||filter!=='all'?'没有匹配的设备':'还没有连接机器人'}}</h3><p>{{search||filter!=='all'?'试试更换筛选条件，或查看其他品牌。':'输入机器人 IP 和设备编号，建立你的第一个连接。'}}</p><button class="button primary" @click="openAdd"><Plus :size="17"/>添加设备</button></div>
         </section>
         <p v-if="demoCount" class="demo-summary"><FlaskConical :size="14"/>含 {{demoCount}} 台演示设备<button @click="clearDemo" :disabled="demoLoading">清除演示</button></p>
@@ -145,18 +151,312 @@ onUnmounted(()=>{clearInterval(poll);clearTimeout(toastTimer.value);window.remov
   </div>
 
   <Modal v-if="modal==='robot'" title="添加机器人" @close="closeModal"><form class="device-form" @submit.prevent="addRobot"><div class="form-row"><label>机器人品牌<select v-model="form.brand" @change="form.model=brands.find(b=>b.id===form.brand)?.models[0]||''"><option v-for="brand in brands" :value="brand.id" :key="brand.id">{{brand.name}}{{brand.english?' · '+brand.english:''}}</option></select></label><label>设备型号 <span class="required">*</span><input v-model="form.model" list="brand-model-options" placeholder="请输入实际设备型号" maxlength="40" required/><datalist id="brand-model-options"><option v-for="model in brands.find(b=>b.id===form.brand)?.models" :key="model" :value="model"/></datalist></label></div><label>设备编号 <span class="required">*</span><input v-model="form.number" placeholder="例如 G1-001，字母 / 数字 / - / _" pattern="[A-Za-z0-9_-]+" maxlength="32" required/></label><label>设备名称 <span class="required">*</span><input v-model="form.name" placeholder="例如：迎宾区小宇" maxlength="60" required/></label><div class="form-row ip-row"><label>机器人 / 采集服务 IP <span class="required">*</span><input v-model="form.ip" placeholder="192.168.1.120" inputmode="decimal" required/></label><label>服务端口<input v-model="form.port" type="number" min="1" max="65535" required/></label></div><label>所在区域<input v-model="form.zone" placeholder="主展厅" maxlength="40" required/></label><div class="form-info"><Info :size="18"/><p v-if="form.brand==='unitree'&&form.model==='G1'">G1 支持 ROS2 → MQTT 上传，按设备编号匹配。服务端口 8091 仅用于旧 HTTP 采集方式。</p><p v-else>状态接口待接入，可先登记设备。</p></div><p v-if="formError" class="form-error" role="alert">{{formError}}</p><div class="form-actions"><button type="button" class="button secondary" @click="closeModal">取消</button><button class="button primary" :disabled="submitting"><LoaderCircle v-if="submitting" class="spinning" :size="17"/><Plus v-else :size="17"/>{{submitting?'正在添加':'添加并连接'}}</button></div></form></Modal>
-  <Modal v-if="selectedRobot&&!modal&&!controlId&&!groupOpen" :title="selectedRobot.name" :subtitle="`${brandName(selectedRobot.brand)} · ${selectedRobot.model} · ${selectedRobot.number}`" wide @close="detailId='';confirmDelete=false"><div v-if="selectedRobot.source==='demo'" class="demo-notice"><FlaskConical :size="17"/>当前设备为演示数据，不代表真实机器人。</div><div v-if="selectedRobot.health_status==='fault'" class="alarm-mode-banner"><TriangleAlert :size="20"/><div><strong>告警模式</strong><span>检测到 {{selectedRobot.faults.length}} 项硬件异常，请立即查看故障部位。</span></div></div><div class="rename-row"><template v-if="!renameOpen"><span class="rename-label">设备名称</span><strong class="rename-value">{{selectedRobot.name}}</strong><button class="text-button" @click="startRename"><Pencil :size="14"/>修改</button></template><form v-else class="rename-form" @submit.prevent="renameRobot"><input v-model="renameValue" maxlength="60" placeholder="例如：迎宾区小宇" aria-label="设备名称"/><button class="button primary small-button" :disabled="renameSaving">{{renameSaving?'保存中…':'保存'}}</button><button type="button" class="button secondary small-button" @click="renameOpen=false;renameError=''">取消</button></form></div><p v-if="renameError" class="form-error" role="alert">{{renameError}}</p><div class="rename-row"><template v-if="!modelOpen"><span class="rename-label">设备型号</span><strong class="rename-value">{{selectedRobot.model}}</strong><button class="text-button" @click="startEditModel"><Pencil :size="14"/>修改</button></template><form v-else class="rename-form" @submit.prevent="saveModel"><input v-model="modelValue" list="detail-model-options" maxlength="40" placeholder="例如：Mini Pi" aria-label="设备型号"/><datalist id="detail-model-options"><option v-for="option in brands.find(b=>b.id===selectedRobot?.brand)?.models" :key="option" :value="option">{{option}}</option></datalist><button class="button primary small-button" :disabled="modelSaving">{{modelSaving?'保存中…':'保存'}}</button><button type="button" class="button secondary small-button" @click="modelOpen=false;modelError=''">取消</button></form></div><p v-if="modelError" class="form-error" role="alert">{{modelError}}</p><div class="detail-status-line"><span class="status-badge" :class="backendOnline?selectedRobot.connection_status:'stale'"><span class="status-dot"></span>{{backendOnline?connectionText(selectedRobot.connection_status):'数据未同步'}}</span><span class="health-text" :class="backendOnline?selectedRobot.health_status:'unknown'"><ShieldCheck :size="16"/>{{backendOnline?healthText(selectedRobot.health_status):'健康未知'}}</span><button class="text-button" :disabled="refreshing" @click="refreshRobot(selectedRobot.id)"><RefreshCw :size="15" :class="{spinning:refreshing}"/>刷新状态</button></div><div v-if="selectedRobot.brand==='future_dynamics'" class="arm-panel"><div v-if="!armGroups(selectedRobot).length" class="arm-empty">还没有收到臂部关节数据，桥上报后会在这里显示。</div><template v-else><div v-for="group in armGroups(selectedRobot)" :key="group.side+group.role" class="arm-block"><div class="arm-head"><strong>{{group.side}} · {{group.role}}</strong><span v-if="group.fresh" class="arm-fresh">实时</span><span v-else class="arm-stale">未更新</span></div><div class="arm-joints"><span v-for="(value,index) in group.joints" :key="index" class="joint-chip">J{{index+1}}<b>{{deg(value)}}°</b></span><span class="joint-chip gripper">夹爪<b>{{group.gripper==null?'--':group.gripper.toFixed(2)}}</b></span></div></div><p class="arm-note">关节角单位为度（由弧度换算），夹爪为原始开合量。</p></template></div><div v-else class="detail-metrics" :class="{ 'metrics-packs': batteryPacks(selectedRobot).length > 1 }"><template v-if="batteryPacks(selectedRobot).length > 1"><div v-for="pack in batteryPacks(selectedRobot)" :key="pack.label"><BatteryMedium :size="21"/><span>{{pack.label}}</span><strong>{{pack.percent??'--'}}<small>%</small></strong></div></template><div v-else><BatteryMedium :size="21"/><span>电池电量</span><strong>{{selectedRobot.battery_percent??'--'}}<small>%</small></strong></div><div><Activity :size="21"/><span>工作状态</span><strong class="metric-text">{{selectedRobot.operating_state==='unknown'?'未知':selectedRobot.operating_state}}</strong></div><div><Thermometer :size="21"/><span>{{selectedRobot.temperature_source==='motor_max'?'电机最高温度':'温度'}}</span><strong>{{selectedRobot.temperature??'--'}}<small>°C</small></strong></div></div><p v-if="selectedRobot.connection_status!=='online'||!backendOnline" class="small muted stale-note">当前显示最后一次采集数据。</p><p v-if="selectedRobot.source==='real'&&selectedRobot.brand==='unitree'&&selectedRobot.model==='G1'" class="small muted stale-note">工作状态来自运控状态机；静态 / 动态表示模式切换条件，不直接代表是否行走。</p><dl class="detail-info"><div v-if="selectedRobot.reported_ip"><dt>上报 IP</dt><dd>{{selectedRobot.reported_ip}}</dd></div><div v-if="selectedRobot.mode_machine!=null"><dt>机型配置</dt><dd>{{({4:'23 自由度',5:'29 自由度',6:'27 自由度（29 自由度锁腰）'} as Record<number,string>)[selectedRobot.mode_machine]||'未知配置'}} · {{selectedRobot.mode_machine}}</dd></div><div v-if="selectedRobot.fsm_id!=null"><dt>运控原始码</dt><dd>fsm_id={{selectedRobot.fsm_id}} · fsm_mode={{selectedRobot.fsm_mode??'未知'}}</dd></div><div><dt>所在区域</dt><dd>{{selectedRobot.zone}}</dd></div><div><dt>最近采集时间</dt><dd>{{longTime(selectedRobot.observed_at)}}</dd></div><div><dt>最近查询时间</dt><dd>{{longTime(selectedRobot.last_attempt)}}</dd></div></dl><div v-if="selectedRobot.last_error" class="form-info warning"><TriangleAlert :size="18"/><p>{{selectedRobot.last_error}}</p></div><div class="detail-diagnostics"><div class="section-title"><h3>诊断与告警</h3><span class="section-count">{{selectedRobot.faults.length}}</span></div><div v-for="fault in selectedRobot.faults" :key="fault.code" class="fault-row"><TriangleAlert :size="18"/><div><strong>{{fault.message}}</strong><code>{{fault.code}}</code></div></div><div v-if="!selectedRobot.faults.length" class="diagnostic-empty"><ShieldCheck :size="21"/><span>{{selectedRobot.health_status==='normal'?'已接入的诊断项未见异常':'诊断数据未知'}}</span></div><p v-if="selectedRobot.selftest_raw" class="diagnostic-raw"><strong>自测原始结果：</strong>{{selectedRobot.selftest_raw}}</p><p v-if="selectedRobot.battery_alarm_raw" class="diagnostic-raw"><strong>电池告警原始结果：</strong>{{selectedRobot.battery_alarm_raw}}</p><p v-if="selectedRobot.mainboard_state_raw?.length" class="diagnostic-raw"><strong>主板状态原始值：</strong>{{selectedRobot.mainboard_state_raw.join(', ')}}</p><details class="diagnostic-details"><summary>诊断范围</summary><p>{{selectedRobot.diagnostic_scope||'等待诊断数据'}}</p></details></div><div v-if="selectedRobot.control_supported" class="control-entry"><div class="control-entry-copy"><span class="control-entry-icon"><Gamepad2 :size="21"/></span><div><strong>接管机器人控制</strong><span>{{controlEntryText(selectedRobot)}}</span></div></div><button class="button primary" @click="controlId=selectedRobot.id"><Gamepad2 :size="17"/>进入控制台<ChevronRight :size="17"/></button></div><div class="detail-footer"><button class="text-button danger" @click="confirmDelete=!confirmDelete"><Trash2 :size="15"/>移除设备</button><button class="button secondary" @click="showHistory"><Clock3 :size="16"/>状态历史</button></div><div v-if="confirmDelete" class="delete-confirm"><p>确认移除 {{selectedRobot.number}}？本地状态历史也将删除。</p><div><button class="button secondary small-button" @click="confirmDelete=false">保留</button><button class="button danger-button small-button" :disabled="submitting" @click="deleteRobot">确认移除</button></div></div></Modal>
+  <Modal
+    v-if="selectedRobot&&!modal&&!controlId&&!groupOpen"
+    :title="selectedRobot.name"
+    :subtitle="`${brandName(selectedRobot.brand)} · ${selectedRobot.model} · ${selectedRobot.number}`"
+    class="robot-detail"
+    wide
+    @close="detailId='';confirmDelete=false"
+  >
+    <div v-if="selectedRobot.source==='demo'" class="demo-notice"><FlaskConical :size="17"/>当前设备为演示数据，不代表真实机器人。</div>
+    <div v-if="selectedRobot.health_status==='fault'" class="alarm-mode-banner">
+      <TriangleAlert :size="20"/>
+      <div><strong>告警模式</strong><span>检测到 {{selectedRobot.faults.length}} 项硬件异常，请立即查看故障部位。</span></div>
+    </div>
+    <div class="detail-layout">
+      <div class="detail-overview">
+        <div class="detail-status-line">
+          <span class="status-badge" :class="backendOnline?selectedRobot.connection_status:'stale'"><span class="status-dot"></span>{{backendOnline?connectionText(selectedRobot.connection_status):'数据未同步'}}</span>
+          <span class="health-text" :class="backendOnline?selectedRobot.health_status:'unknown'"><ShieldCheck :size="16"/>{{backendOnline?healthText(selectedRobot.health_status):'健康未知'}}</span>
+          <button class="text-button" :disabled="refreshing" @click="refreshRobot(selectedRobot.id)"><RefreshCw :size="15" :class="{spinning:refreshing}"/>刷新状态</button>
+        </div>
+        <div class="detail-readings">
+          <div v-if="selectedRobot.brand==='future_dynamics'" class="arm-panel">
+            <div v-if="!armGroups(selectedRobot).length" class="arm-empty">还没有收到臂部关节数据，桥上报后会在这里显示。</div>
+            <template v-else>
+              <div v-for="group in armGroups(selectedRobot)" :key="group.side+group.role" class="arm-block">
+                <div class="arm-head">
+                  <strong>{{group.side}} · {{group.role}}</strong>
+                  <span v-if="group.fresh" class="arm-fresh">实时</span>
+                  <span v-else class="arm-stale">未更新</span>
+                </div>
+                <div class="arm-joints">
+                  <span v-for="(value,index) in group.joints" :key="index" class="joint-chip">J{{index+1}}<b>{{deg(value)}}°</b></span>
+                  <span class="joint-chip gripper">夹爪<b>{{group.gripper==null?'--':group.gripper.toFixed(2)}}</b></span>
+                </div>
+              </div>
+              <p class="arm-note">关节角单位为度（由弧度换算），夹爪为原始开合量。</p>
+            </template>
+          </div>
+          <div v-else class="detail-metrics" :class="{ 'metrics-packs': batteryPacks(selectedRobot).length > 1 }">
+            <template v-if="batteryPacks(selectedRobot).length > 1">
+              <div v-for="pack in batteryPacks(selectedRobot)" :key="pack.label">
+                <BatteryMedium :size="21"/>
+                <span>{{pack.label}}</span>
+                <strong>{{batteryPercent(pack.percent)}}<small>%</small></strong>
+              </div>
+            </template>
+            <div v-else>
+              <BatteryMedium :size="21"/>
+              <span>电池电量</span>
+              <strong>{{batteryPercent(selectedRobot.battery_percent)}}<small>%</small></strong>
+            </div>
+            <div>
+              <Activity :size="21"/>
+              <span>工作状态</span>
+              <strong class="metric-text">{{selectedRobot.operating_state==='unknown'?'未知':selectedRobot.operating_state}}</strong>
+            </div>
+            <div>
+              <Thermometer :size="21"/>
+              <span>{{selectedRobot.temperature_source==='motor_max'?'电机最高温度':'温度'}}</span>
+              <strong>{{selectedRobot.temperature??'--'}}<small>°C</small></strong>
+            </div>
+          </div>
+          <p v-if="selectedRobot.connection_status!=='online'||!backendOnline" class="small muted stale-note">当前显示最后一次采集数据。</p>
+          <p v-if="selectedRobot.source==='real'&&selectedRobot.brand==='unitree'&&selectedRobot.model==='G1'" class="small muted stale-note">工作状态来自运控状态机；静态 / 动态表示模式切换条件，不直接代表是否行走。</p>
+        </div>
+        <div class="detail-diagnostics">
+          <div class="section-title">
+            <h3>诊断与告警</h3>
+            <span class="section-count">{{selectedRobot.faults.length}}</span>
+          </div>
+          <div v-for="fault in selectedRobot.faults" :key="fault.code" class="fault-row">
+            <TriangleAlert :size="18"/>
+            <div><strong>{{fault.message}}</strong><code>{{fault.code}}</code></div>
+          </div>
+          <div v-if="!selectedRobot.faults.length" class="diagnostic-empty">
+            <ShieldCheck :size="21"/>
+            <span>{{selectedRobot.health_status==='normal'?'已接入的诊断项未见异常':'诊断数据未知'}}</span>
+          </div>
+          <p v-if="selectedRobot.selftest_raw" class="diagnostic-raw"><strong>自测原始结果：</strong>{{selectedRobot.selftest_raw}}</p>
+          <p v-if="selectedRobot.battery_alarm_raw" class="diagnostic-raw"><strong>电池告警原始结果：</strong>{{selectedRobot.battery_alarm_raw}}</p>
+          <p v-if="selectedRobot.mainboard_state_raw?.length" class="diagnostic-raw"><strong>主板状态原始值：</strong>{{selectedRobot.mainboard_state_raw.join(', ')}}</p>
+          <details class="diagnostic-details">
+            <summary>诊断范围</summary>
+            <p>{{selectedRobot.diagnostic_scope||'等待诊断数据'}}</p>
+          </details>
+        </div>
+      </div>
+      <div class="detail-device">
+        <div class="rename-row">
+          <template v-if="!renameOpen">
+            <span class="rename-label">设备名称</span>
+            <strong class="rename-value">{{selectedRobot.name}}</strong>
+            <button class="text-button" @click="startRename"><Pencil :size="14"/>修改</button>
+          </template>
+          <form v-else class="rename-form" @submit.prevent="renameRobot">
+            <input v-model="renameValue" maxlength="60" placeholder="例如：迎宾区小宇" aria-label="设备名称"/>
+            <button class="button primary small-button" :disabled="renameSaving">{{renameSaving?'保存中…':'保存'}}</button>
+            <button type="button" class="button secondary small-button" @click="renameOpen=false;renameError=''">取消</button>
+          </form>
+        </div>
+        <p v-if="renameError" class="form-error" role="alert">{{renameError}}</p>
+        <div class="rename-row">
+          <template v-if="!modelOpen">
+            <span class="rename-label">设备型号</span>
+            <strong class="rename-value">{{selectedRobot.model}}</strong>
+            <button class="text-button" @click="startEditModel"><Pencil :size="14"/>修改</button>
+          </template>
+          <form v-else class="rename-form" @submit.prevent="saveModel">
+            <input v-model="modelValue" list="detail-model-options" maxlength="40" placeholder="例如：Mini Pi" aria-label="设备型号"/>
+            <datalist id="detail-model-options">
+              <option v-for="option in brands.find(b=>b.id===selectedRobot?.brand)?.models" :key="option" :value="option">{{option}}</option>
+            </datalist>
+            <button class="button primary small-button" :disabled="modelSaving">{{modelSaving?'保存中…':'保存'}}</button>
+            <button type="button" class="button secondary small-button" @click="modelOpen=false;modelError=''">取消</button>
+          </form>
+        </div>
+        <p v-if="modelError" class="form-error" role="alert">{{modelError}}</p>
+        <dl class="detail-info">
+          <div v-if="selectedRobot.reported_ip"><dt>上报 IP</dt><dd>{{selectedRobot.reported_ip}}</dd></div>
+          <div v-if="selectedRobot.mode_machine!=null">
+            <dt>机型配置</dt>
+            <dd>{{({4:'23 自由度',5:'29 自由度',6:'27 自由度（29 自由度锁腰）'} as Record<number,string>)[selectedRobot.mode_machine]||'未知配置'}} · {{selectedRobot.mode_machine}}</dd>
+          </div>
+          <div v-if="selectedRobot.fsm_id!=null">
+            <dt>运控原始码</dt>
+            <dd>fsm_id={{selectedRobot.fsm_id}} · fsm_mode={{selectedRobot.fsm_mode??'未知'}}</dd>
+          </div>
+          <div><dt>所在区域</dt><dd>{{selectedRobot.zone}}</dd></div>
+          <div><dt>最近采集时间</dt><dd>{{longTime(selectedRobot.observed_at)}}</dd></div>
+          <div><dt>最近查询时间</dt><dd>{{longTime(selectedRobot.last_attempt)}}</dd></div>
+        </dl>
+        <div v-if="selectedRobot.last_error" class="form-info warning">
+          <TriangleAlert :size="18"/>
+          <p>{{selectedRobot.last_error}}</p>
+        </div>
+      </div>
+    </div>
+    <div class="detail-actions">
+      <div v-if="selectedRobot.control_supported" class="control-entry">
+        <div class="control-entry-copy">
+          <span class="control-entry-icon"><Gamepad2 :size="21"/></span>
+          <div><strong>接管机器人控制</strong><span>{{controlEntryText(selectedRobot)}}</span></div>
+        </div>
+        <button class="button primary" @click="controlId=selectedRobot.id"><Gamepad2 :size="17"/>进入控制台<ChevronRight :size="17"/></button>
+      </div>
+      <div class="detail-footer">
+        <button class="text-button danger" @click="confirmDelete=!confirmDelete"><Trash2 :size="15"/>移除设备</button>
+        <button class="button secondary" @click="showHistory"><Clock3 :size="16"/>状态历史</button>
+      </div>
+    </div>
+    <div v-if="confirmDelete" class="delete-confirm">
+      <p>确认移除 {{selectedRobot.number}}？本地状态历史也将删除。</p>
+      <div>
+        <button class="button secondary small-button" @click="confirmDelete=false">保留</button>
+        <button class="button danger-button small-button" :disabled="submitting" @click="deleteRobot">确认移除</button>
+      </div>
+    </div>
+  </Modal>
   <Modal v-if="modal==='camera'" title="添加监控点位" @close="closeModal"><form class="device-form" @submit.prevent="addCamera"><label>监控名称<input v-model="cameraForm.name" placeholder="例如：主展厅入口" maxlength="60" required/></label><label>监控 IP<input v-model="cameraForm.ip" placeholder="192.168.1.201" inputmode="decimal" required/></label><label>所在区域<input v-model="cameraForm.zone" maxlength="40" required/></label><div class="form-info"><Info :size="17"/><p>视频暂未接入。</p></div><p v-if="formError" class="form-error">{{formError}}</p><div class="form-actions"><button type="button" class="button secondary" @click="closeModal">取消</button><button class="button primary" :disabled="submitting">{{submitting?'正在保存':'保存点位'}}</button></div></form></Modal>
   <Modal v-if="modal==='settings'" title="连接与服务设置" @close="modal=null"><form class="device-form" @submit.prevent="saveSettings"><label>后端服务地址<input v-model="settingsBase" placeholder="留空表示使用当前站点" type="url"/></label><div class="form-info"><Network :size="18"/><p>使用当前站点时留空，独立服务填写完整地址。</p></div><div class="settings-summary"><span>当前服务</span><code>{{apiBase()||'同源 /api/v1'}}</code><span>同步频率</span><b>3 秒 / 次</b><span>运行模式</span><b>本地测试 · 仅查询状态</b></div><details class="demo-settings"><summary>演示设备</summary><div><button type="button" class="button secondary" :disabled="demoLoading||!backendOnline" @click="seedDemo">载入演示</button><button type="button" class="text-button" :disabled="demoLoading||!demoCount" @click="clearDemo">清除演示</button></div></details><p v-if="settingsError" class="form-error">{{settingsError}}</p><div class="form-actions"><button type="button" class="button secondary" @click="modal=null">取消</button><button class="button primary" :disabled="settingsSaving">{{settingsSaving?'连接中…':'测试并保存'}}</button></div></form></Modal>
-  <Modal v-if="modal==='history'" title="状态历史" subtitle="最近 30 条记录" wide @close="modal=null"><div v-if="historyLoading" class="loading-state"><LoaderCircle :size="23" class="spinning"/></div><p v-else-if="historyError" class="form-error">{{historyError}}</p><div v-else-if="!historyRows.length" class="empty-state compact"><Clock3 :size="30"/><h3>还没有状态记录</h3><p>收到有效采集数据后，会自动保存在这里。</p></div><div v-else class="history-scroll"><table class="history-table"><thead><tr><th>接收时间</th><th>电量</th><th>健康状态</th><th>工作状态</th></tr></thead><tbody><tr v-for="(row,i) in historyRows" :key="i"><td>{{shortTime(row.received_at)}}</td><td>{{row.battery_percent??'--'}}%</td><td>{{healthText(row.health_status)}}</td><td>{{row.operating_state==='unknown'?'未知':row.operating_state}}</td></tr></tbody></table></div></Modal>
+  <Modal v-if="modal==='history'" title="状态历史" subtitle="最近 30 条记录" wide @close="modal=null"><div v-if="historyLoading" class="loading-state"><LoaderCircle :size="23" class="spinning"/></div><p v-else-if="historyError" class="form-error">{{historyError}}</p><div v-else-if="!historyRows.length" class="empty-state compact"><Clock3 :size="30"/><h3>还没有状态记录</h3><p>收到有效采集数据后，会自动保存在这里。</p></div><div v-else class="history-scroll"><table class="history-table"><thead><tr><th>接收时间</th><th>电量</th><th>健康状态</th><th>工作状态</th></tr></thead><tbody><tr v-for="(row,i) in historyRows" :key="i"><td>{{shortTime(row.received_at)}}</td><td>{{batteryPercent(row.battery_percent)}}%</td><td>{{healthText(row.health_status)}}</td><td>{{row.operating_state==='unknown'?'未知':row.operating_state}}</td></tr></tbody></table></div></Modal>
   <G1Control v-if="isG1ControlTarget(controlRobot)" :key="`g1-${controlRobot!.id}`" :robot="controlRobot!" @close="controlId=''" />
-  <RobotControl v-else-if="controlRobot" :key="controlRobot.id" :robot="controlRobot" @close="controlId=''" />
-  <GroupControl v-if="groupOpen" :robots="robots" :brand="brandId" :brand-name="brandName(brandId)" @close="groupOpen=false" />
+  <RobotControl v-else-if="controlRobot" :key="controlRobot.id" :robot="controlRobot" @close="controlId=''" @schedule="scheduleFromRobot" />
+  <GroupControl v-if="groupOpen" :robots="robots" :brand="brandId" :brand-name="brandName(brandId)" @close="groupOpen=false" @schedule="scheduleFromGroup" />
+  <SchedulePanel v-if="scheduleOpen" :seed="scheduleSeed" @close="closeSchedules" />
   <Modal v-if="showProfileEdit" title="编辑工作人员名称" @close="showProfileEdit=false"><form class="device-form" @submit.prevent="saveProfile"><label>显示名称<input v-model="profileDraft" maxlength="32" required/></label><div class="form-actions"><button class="button primary">保存名称</button></div></form></Modal>
   <Transition name="toast"><div v-if="toast" class="toast-message" role="status"><CheckCheck :size="18"/>{{toast}}</div></Transition>
 </template>
 
 <style scoped>
+.detail-layout {
+  display: grid;
+  gap: 16px;
+}
+.detail-overview, .detail-device {
+  min-width: 0;
+}
+.detail-status-line {
+  flex-wrap: wrap;
+}
+.detail-metrics, .arm-panel {
+  margin: 14px 0 10px;
+}
+.detail-metrics > div {
+  min-width: 0;
+  gap: 6px;
+  padding: 12px;
+}
+.detail-metrics .metric-text, .diagnostic-raw, .fault-row > div {
+  overflow-wrap: anywhere;
+}
+.stale-note {
+  margin: 6px 0;
+}
+.detail-info {
+  gap: 10px;
+  margin: 14px 0 0;
+}
+.detail-info dt {
+  flex-shrink: 0;
+}
+.detail-device .form-info {
+  margin-top: 12px;
+}
+.detail-diagnostics {
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.diagnostic-empty, .fault-row {
+  margin-top: 8px;
+  padding: 9px 12px;
+}
+.fault-row code {
+  margin-top: 2px;
+}
+.detail-actions {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #eef2f4;
+}
+.detail-actions .control-entry {
+  margin: 0 0 10px;
+}
+.detail-footer {
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (min-width: 840px) {
+  .detail-layout {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 24px;
+  }
+  .detail-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
+    column-gap: 16px;
+  }
+  .detail-overview > .detail-status-line,
+  .detail-readings:has(.arm-panel) {
+    grid-column: 1 / -1;
+  }
+  .detail-diagnostics {
+    max-height: min(270px, 40dvh);
+    overflow-y: auto;
+    padding-right: 6px;
+  }
+  .detail-readings .detail-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+  .detail-metrics > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 8px 10px;
+  }
+  .detail-metrics strong {
+    font-size: 20px;
+  }
+  .detail-metrics strong.metric-text {
+    max-width: 11ch;
+    font-size: 15px;
+    line-height: 1.25;
+    text-align: right;
+  }
+  .detail-device {
+    border-left: 1px solid #eef2f4;
+    padding-left: 24px;
+  }
+  .arm-panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .arm-block {
+    padding: 9px 10px;
+  }
+  .arm-head {
+    margin-bottom: 6px;
+  }
+  .joint-chip {
+    padding: 3px 5px;
+  }
+  .arm-empty, .arm-note {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 1000px) {
+  .detail-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 18px;
+  }
+  .detail-actions .control-entry {
+    flex: 1;
+    flex-wrap: nowrap;
+    margin: 0;
+    padding: 9px 12px;
+  }
+  .detail-footer {
+    flex: none;
+  }
+}
 .control-entry{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:18px 0 2px;padding:14px 15px;border:1px solid #cfe9e3;border-radius:15px;background:linear-gradient(135deg,#f1fbf8,#f4f9ff);flex-wrap:wrap}
 .control-entry-copy{display:flex;align-items:center;gap:11px;min-width:0}
 .control-entry-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:#e2f7f1;color:#12856f;flex:none}

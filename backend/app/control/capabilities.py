@@ -15,8 +15,11 @@ ROBOT_STATES = ('stand', 'unlock', 'lock', 'crouch')
 # One-shot actions are deliberately a server-side whitelist. The frontend only
 # renders what the platform advertises, so adding an action never requires a
 # frontend rebuild and an unknown action can never reach the robot.
+# duration is an estimated wall-clock time for a self-running gesture. The
+# platform has no completion ACK, so the schedule editor uses it as the default
+# wait before the next step; otherwise a dance would be interrupted mid-way.
 ACTION_SPECS = (
-    {'id': 'dance-1', 'label': '跳舞1'},
+    {'id': 'dance-1', 'label': '跳舞1', 'duration': 12},
 )
 # K1 has no waists and no supported lie-down; its state keys map to Booster's
 # RobotMode instead of a Hightorque FSM code. ``mode`` tells the console which
@@ -42,22 +45,24 @@ BOOSTER_STATE_KEYS = {
 }
 BOOSTER_ACTION_SPECS = (
     # 起身本身在准备模式触发，进入行走是执行结果，不是前置条件，所以 mode 仍是 prepare。
-    {'id': 'get-up', 'label': '起身（进入行走）', 'mode': 'prepare'},
-    {'id': 'handshake', 'label': '握手', 'mode': 'walking'},
-    {'id': 'wave', 'label': '挥手', 'mode': 'walking'},
+    {'id': 'get-up', 'label': '起身（进入行走）', 'mode': 'prepare', 'duration': 5},
+    {'id': 'handshake', 'label': '握手', 'mode': 'walking', 'duration': 2},
+    {'id': 'wave', 'label': '挥手', 'mode': 'walking', 'duration': 2},
     # 桥端用 Handshake(kHandClose) + WaveHand(kHandClose) 收手，不依赖当前手势。
-    {'id': 'cancel', 'label': '取消动作', 'mode': 'walking'},
+    {'id': 'cancel', 'label': '取消动作', 'mode': 'walking', 'duration': 0},
     # 舞狮：先准备（LionDancePrepare），再行走（LionDanceMove）或表演（LionDanceStart）。
     # 表演只能从准备/舞狮行走进入；前端单独分组，行走模式下普通动作不混进来。
-    {'id': 'lion-prepare', 'label': '舞狮准备', 'mode': 'walking', 'group': 'lion'},
-    {'id': 'lion-walk', 'label': '舞狮行走', 'mode': 'walking', 'group': 'lion'},
-    {'id': 'lion-show-1', 'label': '舞狮表演 1', 'mode': 'walking', 'group': 'lion'},
-    {'id': 'lion-show-2', 'label': '舞狮表演 2', 'mode': 'walking', 'group': 'lion'},
+    # 这里的 duration 是“跳完大约要多久”的经验值，不是机器人回执：SDK 只确认请求
+    # 已发出，平台无法感知表演结束，所以由时间线等待兜底，避免下一步打断舞蹈。
+    {'id': 'lion-prepare', 'label': '舞狮准备', 'mode': 'walking', 'group': 'lion', 'duration': 4},
+    {'id': 'lion-walk', 'label': '舞狮行走', 'mode': 'walking', 'group': 'lion', 'duration': 0},
+    {'id': 'lion-show-1', 'label': '舞狮表演 1', 'mode': 'walking', 'group': 'lion', 'duration': 32},
+    {'id': 'lion-show-2', 'label': '舞狮表演 2', 'mode': 'walking', 'group': 'lion', 'duration': 42},
     # 踢球类只在足球模式触发：行走模式下服务端对 Shoot() 返回 501。桥端在足球模式
     # 先喂 0.4 s 合成球目标、再开 VisualKick V1、再喂 3.5 s 后关闭（这段要盖住
     # 体控从 V2 切 V1 的约 1.2 s），所以不需要相机真的看到球；两次动作之间 3 s 冷却。
-    {'id': 'kick', 'label': '踢球', 'mode': 'soccer'},
-    {'id': 'power-kick', 'label': '大力踢球', 'mode': 'soccer'},
+    {'id': 'kick', 'label': '踢球', 'mode': 'soccer', 'duration': 4},
+    {'id': 'power-kick', 'label': '大力踢球', 'mode': 'soccer', 'duration': 4},
 )
 
 # Mini Pi 的镜像里没有 ~/action_library 与 ~/audio，机器人控制桥只接受

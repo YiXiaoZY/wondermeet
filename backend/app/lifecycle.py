@@ -29,13 +29,13 @@ def create_g1_ack_subscriber(settings: Settings, acknowledgements):
     )
 
 
-async def run_periodically(work):
+async def run_periodically(work, interval=3):
     while True:
         try:
             await work()
         except Exception as exc:
             logger.warning('Periodic job %s failed (%s)', work.__qualname__, type(exc).__name__)
-        await asyncio.sleep(3)
+        await asyncio.sleep(interval)
 
 
 async def cancel_task(task):
@@ -54,6 +54,7 @@ def application_lifespan(
     poller,
     control=None,
     g1_control=None,
+    schedules=None,
     g1_ack_subscriber_factory=create_g1_ack_subscriber,
 ):
     @asynccontextmanager
@@ -88,6 +89,10 @@ def application_lifespan(
                 if publisher_created:
                     stack.push_async_callback(asyncio.to_thread, publisher.stop)
 
+                if schedules is not None:
+                    schedules.start_scheduler()
+                    stack.push_async_callback(asyncio.to_thread, schedules.stop_scheduler)
+
                 if g1_control is not None and settings.mqtt_enabled:
                     ack_subscriber = g1_ack_subscriber_factory(settings, g1_control.acks)
                     ack_subscriber.start()
@@ -114,6 +119,14 @@ def application_lifespan(
                 stack.push_async_callback(cancel_task, asyncio.create_task(run_periodically(update_demo)))
                 if not settings.mqtt_enabled:
                     stack.push_async_callback(cancel_task, asyncio.create_task(run_periodically(poller.poll_once)))
+
+            async def trim_telemetry():
+                await asyncio.to_thread(ingest.robots.trim_telemetry_history)
+
+            stack.push_async_callback(
+                cancel_task,
+                asyncio.create_task(run_periodically(trim_telemetry, interval=15)),
+            )
             yield
 
     return lifespan

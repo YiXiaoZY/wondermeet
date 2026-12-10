@@ -18,6 +18,8 @@ from .lifecycle import application_lifespan, create_g1_ack_subscriber, create_su
 from .robots.routes import robot_router
 from .robots.store import RobotNotFound, RobotStore
 from .robots.views import robot_view
+from .schedules.routes import schedule_router
+from .schedules.service import ScheduleService
 from .telemetry.credentials import BridgeCredentials
 from .telemetry.legacy_http import LegacyPoller
 from .telemetry.mqtt import MQTTIngest
@@ -47,6 +49,7 @@ def create_app(
         robot_view, mqtt_enabled=settings.mqtt_enabled, control_enabled=settings.control_enabled
     )
     control = ControlService(robots, credentials, settings, view, publisher=control_publisher)
+    schedules = ScheduleService(robots, control, settings, view)
     frames = FrameStore()
     g1_control = G1ControlService(
         robots, credentials, settings, view, publisher=control_publisher
@@ -57,23 +60,25 @@ def create_app(
         robots.initialize()
         cameras.initialize()
         credentials.initialize()
+        schedules.initialize()
 
     lifespan = application_lifespan(
         settings, initialize=initialize, ingest=ingest, subscriber_factory=subscriber_factory,
         demo=demo, poller=poller, control=control, g1_control=g1_control,
-        g1_ack_subscriber_factory=g1_ack_subscriber_factory,
+        schedules=schedules, g1_ack_subscriber_factory=g1_ack_subscriber_factory,
     )
     app = FastAPI(
         title='WonderMeet 本地工作台 API', version=VERSION, lifespan=lifespan
     )
     app.state.mqtt_ingest = ingest
     app.state.control = control
+    app.state.schedules = schedules
     app.state.frames = frames
     app.state.g1_control = g1_control
     app.state.g1_ack_ingest = g1_control.acks.ingest
     if settings.allowed_origins:
         app.add_middleware(
-            CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'],
+            CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
             allow_headers=['Content-Type', 'X-Bridge-Token'],
         )
 
@@ -85,6 +90,7 @@ def create_app(
     app.include_router(brand_router)
     app.include_router(robot_router(robots, view, poller.refresh, demo.update))
     app.include_router(control_router(control))
+    app.include_router(schedule_router(schedules))
     app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))

@@ -210,7 +210,9 @@ def test_action_command_is_whitelisted_and_published(client, publisher):
     robot = make_hightorque(client)
     ingest(client)
     status = client.get(f"/api/v1/robots/{robot['id']}/control").json()
-    assert status['capabilities']['actions'] == [{'id': 'dance-1', 'label': '跳舞1'}]
+    assert status['capabilities']['actions'] == [
+        {'id': 'dance-1', 'label': '跳舞1', 'duration': 12}
+    ]
 
     takeover = client.post(
         f"/api/v1/robots/{robot['id']}/control/takeover", json={'operator': '测试员'}
@@ -476,7 +478,7 @@ def test_group_status_groups_same_model_robots(client):
     assert body['states'] == ['stand', 'unlock', 'lock', 'crouch']
     assert body['state_labels'] == {}
     assert body['actions'] == [
-        {'id': 'dance-1', 'label': '跳舞1', 'mode': None, 'group': None}
+        {'id': 'dance-1', 'label': '跳舞1', 'mode': None, 'group': None, 'duration': 12.0}
     ]
     assert body['moves'] == ['turn_left', 'turn_right']
     assert len(body['models']) == 1
