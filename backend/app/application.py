@@ -10,6 +10,7 @@ from .cameras import CameraStore, camera_router as venue_camera_router
 from .config import Settings
 from .control.routes import control_router
 from .control.service import ControlService
+from .control.zq_events import ZQComboEvents
 from .database import Database
 from .demo import DemoService, demo_router
 from .g1_control.routes import g1_control_router
@@ -44,6 +45,8 @@ def create_app(
     demo = DemoService(robots)
     poller = LegacyPoller(robots, settings.mqtt_enabled, http_transport)
     ingest = MQTTIngest(robots, credentials, settings.mqtt_prefix)
+    zq_events = ZQComboEvents(robots, credentials, settings.mqtt_prefix)
+    ingest.event_handler = zq_events
     frontend = Frontend(settings.frontend_dir)
     view = partial(
         robot_view, mqtt_enabled=settings.mqtt_enabled, control_enabled=settings.control_enabled
@@ -89,7 +92,7 @@ def create_app(
     app.include_router(health_router(frontend))
     app.include_router(brand_router)
     app.include_router(robot_router(robots, view, poller.refresh, demo.update))
-    app.include_router(control_router(control))
+    app.include_router(control_router(control, zq_events))
     app.include_router(schedule_router(schedules))
     app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))

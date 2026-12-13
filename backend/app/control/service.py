@@ -42,6 +42,11 @@ from .models import CommandRequest, GroupCommandRequest
 
 logger = logging.getLogger(__name__)
 
+ENGINEAI_MOTIONS = {
+    'idle': 'idle', 'lock': 'passive', 'stand': 'pd_stand',
+    'unlock': 'rl_basic', 'boxing': 'rl_mimic_boxing',
+}
+
 
 class ControlError(Exception):
     def __init__(self, status_code: int, detail: str):
@@ -117,7 +122,7 @@ class ControlService:
         if expired is not None:
             self._publish_stop_safely(expired)
         reason = self._reason(robot, capabilities, view)
-        return {
+        result = {
             'robot_id': robot_id,
             'supported': bool(capabilities and capabilities['supported']),
             'configured': self.configured,
@@ -132,6 +137,10 @@ class ControlService:
                 'remaining_seconds': max(0, int(session.expires_at - self.clock())),
             },
         }
+        if robot['brand'] == 'engineai':
+            result['current_motion_task'] = view.get('current_motion_task')
+            result['available_transition_motions'] = view.get('available_transition_motions', [])
+        return result
 
     def takeover(self, robot_id: str, operator: str | None = None) -> dict:
         robot = self.store.get(robot_id)
@@ -190,12 +199,26 @@ class ControlService:
                     raise ControlError(409, '该设备不支持此动作')
             if data.action == 'head' and not capabilities.get('head'):
                 raise ControlError(409, '该设备不支持头部控制')
+            if robot['brand'] == 'engineai':
+                self._validate_engineai(robot, data)
             session.sequence += 1
             session.expires_at = self.clock() + self.lease_seconds
             return self._publish(
                 robot, session.id, session.sequence, data.action,
                 data.direction, data.state, data.action_id, data.pitch,
             )
+
+    def _validate_engineai(self, robot, data: CommandRequest) -> None:
+        view = self.view(robot)
+        task = view.get('current_motion_task')
+        if data.action == 'move' and task not in ('rl_basic', 'rl_mimic_boxing'):
+            raise ControlError(409, '当前姿态不能移动；请先进入自然步态或拳击模式')
+        if data.action == 'action' and task != 'rl_mimic_boxing':
+            raise ControlError(409, '组合拳只能在拳击模式下发送')
+        if data.action == 'state':
+            target = ENGINEAI_MOTIONS[data.state]
+            if target != task and target not in (view.get('available_transition_motions') or []):
+                raise ControlError(409, '原厂当前状态不允许直接切换到该姿态')
 
     def group_status(self, brand: str = 'hightorque') -> dict:
         """List selectable robots grouped by model for the group console."""

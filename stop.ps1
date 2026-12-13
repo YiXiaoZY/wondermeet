@@ -45,10 +45,12 @@ $effectivePort = if ($filterByPort) { $Port } elseif ($env:PORT) { [int]$env:POR
 # and uvicorn's listening socket belongs to that CHILD. Match both by command line
 # (the child keeps the .venv-win path in its command line) and kill the whole tree.
 $venvPath = (Join-Path $ProjectRoot '.venv-win').ToLowerInvariant()
+$portablePath = (Join-Path $ProjectRoot '.runtime').ToLowerInvariant()
 $roots = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue | Where-Object {
     $cmd = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant() } else { '' }
     $exe = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant() } else { '' }
-    $isProject = $exe.StartsWith($venvPath) -or $cmd.Contains($venvPath)
+    $isProject = $exe.StartsWith($venvPath) -or $cmd.Contains($venvPath) -or
+        $exe.StartsWith($portablePath) -or $cmd.Contains($portablePath)
     if (-not $isProject) { return $false }
     if ($cmd -notmatch 'uvicorn' -or $cmd -notmatch 'backend\.app\.main') { return $false }
     if ($filterByPort -and $cmd -notmatch "--port\s+$effectivePort(\s|$)") { return $false }

@@ -7,7 +7,7 @@ import {api,apiBase} from '../api'
 import type {ControlCommandResult,ControlSession,ControlStatus,Robot} from '../api'
 
 type Direction='forward'|'backward'|'left'|'right'|'turn_left'|'turn_right'
-type RobotState='stand'|'unlock'|'lock'|'crouch'|'soccer'|'lion'
+type RobotState='stand'|'unlock'|'lock'|'crouch'|'soccer'|'lion'|'idle'|'boxing'
 
 const props=defineProps<{robot:Robot}>()
 const emit=defineEmits<{(e:'close'):void;(e:'schedule',robotId:string):void}>()
@@ -30,6 +30,22 @@ const prepareActions=computed(()=>actions.value.filter(item=>item.mode==='prepar
 const walkingActions=computed(()=>actions.value.filter(item=>item.mode==='walking'&&item.group!=='lion'))
 const soccerActions=computed(()=>actions.value.filter(item=>item.mode==='soccer'))
 const lionActions=computed(()=>actions.value.filter(item=>item.group==='lion'))
+const boxingActions=computed(()=>actions.value.filter(item=>item.mode==='boxing'))
+type ComboEvent={action_id:string;phase:string;reported_at:string;step?:number;total?:number;skill?:string;detail?:string;robot_completed?:boolean}
+const comboEvent=ref<ComboEvent|null>(null)
+let comboSentAt=0
+const comboText=computed(()=>{
+  const event=comboEvent.value
+  if(!event)return ''
+  const phases:Record<string,string>={pending:'等待发送',running:'正在发送输入',step_dispatching:'正在发送第 '+(event.step||'?')+'/'+(event.total||'?')+' 项',inputs_sent:'输入发送结束（机器人动作完成未确认）',failed:'发送失败',cancelled:'已取消',rejected:'机器人拒绝'}
+  return `${actionLabel(event.action_id)} · ${phases[event.phase]||event.phase}${event.skill?' · '+event.skill:''}${event.detail?' · '+event.detail:''}`
+})
+async function reloadCombo(){
+  try{
+    const result=await api<{current:ComboEvent|null}>(`/robots/${props.robot.id}/control/combo-status`)
+    if(result.current&&Date.parse(result.current.reported_at)>=comboSentAt)comboEvent.value=result.current
+  }catch{}
+}
 const sendingAction=ref(false)
 function actionLabel(id:string){
   return actions.value.find(item=>item.id===id)?.label??id
@@ -47,9 +63,11 @@ const stateClass=computed(()=>session.value?(status.value?.enabled?'is-live':'is
 const moveBusy=computed(()=>!session.value||!status.value?.enabled)
 
 const directionLabels:Record<Direction,string>={forward:'前进',backward:'后退',left:'左移',right:'右移',turn_left:'左转',turn_right:'右转'}
-const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式',lion:'舞狮模式'}
+const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式',lion:'舞狮模式',idle:'零力矩状态',boxing:'拳击模式'}
 // 图标跟着状态走：后端决定有哪些状态和顺序，这里只负责画。
-const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal,lion:Sparkles}
+const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal,lion:Sparkles,idle:ArrowDown,boxing:Gamepad2}
+const motionLabels:Record<string,string>={idle:'零力矩状态',passive:'阻尼状态',pd_stand:'站立保持',rl_basic:'自然步态',rl_mimic_boxing:'拳击模式'}
+const currentMotion=computed(()=>props.robot.brand==='engineai'?(motionLabels[status.value?.current_motion_task||'']||status.value?.current_motion_task||'未知'):null)
 const keyMap:Record<string,Direction>={w:'forward',s:'backward',a:'left',d:'right',q:'turn_left',e:'turn_right'}
 
 function operatorName(){return (localStorage.getItem('wm-user')||'本机操作员').trim().slice(0,32)}
@@ -65,14 +83,15 @@ const walkingLabel=computed(()=>states.value.includes('unlock')?stateLabel('unlo
 const moveHint=computed(()=>{
   if(!session.value)return '接管后可操作'
   if(activeDirection.value)return `正在执行：${directionLabels[activeDirection.value]}`
+  if(props.robot.brand==='engineai')return '按住 W/A/S/D 移动 · 自然步态和拳击模式均可移动'
   return walkingLabel.value?`按住 W/A/S/D 移动 · 移动前需先切到「${walkingLabel.value}」`:'按住 W/A/S/D 或点击方向键'
 })
 
-async function reloadStatus(){
-  statusLoading.value=true
+async function reloadStatus(silent=false){
+  if(!silent)statusLoading.value=true
   try{status.value=await api<ControlStatus>(`/robots/${props.robot.id}/control`)}
   catch(e){error.value=errorText(e)}
-  finally{statusLoading.value=false}
+  finally{if(!silent)statusLoading.value=false}
 }
 
 function startLease(lease:{expires_at:string;lease_seconds?:number}){
@@ -216,6 +235,11 @@ async function sendAction(actionId:string){
   try{
     await requestStop()            // 动作前先停住，避免动作和移动叠加
     await sendCommand('action',{action_id:actionId})
+    if(props.robot.brand==='engineai'){
+      comboSentAt=Date.now()-1000
+      comboEvent.value=null
+      void reloadCombo()
+    }
     hint.value=`已发送动作：${actionLabel(actionId)}`
   }catch(e){
     failCommand(e)
@@ -337,7 +361,7 @@ function bestEffortStopAndRelease(){
 
 type CameraStatus={available:boolean;last_frame_at:string|null;fps:number;width:number|null;height:number|null;sequence:number}
 const camera=ref<CameraStatus|null>(null),cameraError=ref('')
-let cameraTimer:ReturnType<typeof setInterval>|undefined
+let cameraTimer:ReturnType<typeof setInterval>|undefined,modeTimer:ReturnType<typeof setInterval>|undefined
 const cameraStreamUrl=computed(()=>`${apiBase()}/api/v1/robots/${encodeURIComponent(props.robot.number)}/camera/stream`)
 async function reloadCamera(){
   try{
@@ -354,8 +378,14 @@ function onCameraError(){
 
 onMounted(()=>{
   void reloadStatus()
-  void reloadCamera()
-  cameraTimer=setInterval(()=>{void reloadCamera()},20000)
+  if(props.robot.brand!=='engineai'){
+    void reloadCamera()
+    cameraTimer=setInterval(()=>{void reloadCamera()},20000)
+  }
+  else{
+    void reloadCombo()
+    modeTimer=setInterval(()=>{void reloadStatus(true);void reloadCombo()},2500)
+  }
   window.addEventListener('keydown',onKeyDown)
   window.addEventListener('keyup',onKeyUp)
   window.addEventListener('beforeunload',bestEffortStopAndRelease)
@@ -365,6 +395,7 @@ onMounted(()=>{
 onUnmounted(()=>{
   cleanupTimers()
   if(cameraTimer){clearInterval(cameraTimer);cameraTimer=undefined}
+  if(modeTimer){clearInterval(modeTimer);modeTimer=undefined}
   window.removeEventListener('keydown',onKeyDown)
   window.removeEventListener('keyup',onKeyUp)
   window.removeEventListener('beforeunload',bestEffortStopAndRelease)
@@ -374,7 +405,7 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <Modal :title="`接管控制 · ${robot.name}`" :subtitle="`${robot.model} · ${robot.number}`" class="control-modal" fullscreen @close="requestClose">
+  <Modal :title="`接管控制 · ${robot.name}`" :subtitle="`${robot.model} · ${robot.number}`" class="control-modal" :wide="robot.brand==='engineai'" :fullscreen="robot.brand!=='engineai'" @close="requestClose">
     <div class="control-panel">
       <div class="control-head">
         <div class="control-state" :class="stateClass">
@@ -383,8 +414,8 @@ onUnmounted(()=>{
           <span>{{detail}}</span>
         </div>
         <div class="control-head-tools">
-          <span v-if="session" class="lease-count">接管剩余 <b>{{remaining}}</b> 秒</span>
-          <button class="button secondary small-button" :disabled="busy" @click="scheduleAndClose"><CalendarClock :size="15"/>定时任务</button>
+          <span v-if="session&&robot.brand!=='engineai'" class="lease-count">接管剩余 <b>{{remaining}}</b> 秒</span>
+          <button v-if="robot.brand!=='engineai'" class="button secondary small-button" :disabled="busy" @click="scheduleAndClose"><CalendarClock :size="15"/>定时任务</button>
         </div>
       </div>
 
@@ -393,12 +424,12 @@ onUnmounted(()=>{
         <div v-if="!status?.enabled&&!session" class="control-alert" role="alert">
           <ShieldAlert :size="20"/>
           <div><strong>暂时不能接管</strong><span>{{status?.reason||'控制通道未就绪'}}</span></div>
-          <button class="button secondary" :disabled="statusLoading" @click="reloadStatus">重试</button>
+          <button class="button secondary" :disabled="statusLoading" @click="reloadStatus()">重试</button>
         </div>
         <div v-else-if="session&&!status?.enabled" class="control-alert warning" role="alert">
           <ShieldAlert :size="20"/>
           <div><strong>控制通道已断开</strong><span>移动指令已停止，请检查 MQTT 连接后重试。</span></div>
-          <button class="button secondary" :disabled="statusLoading" @click="reloadStatus">重试</button>
+          <button class="button secondary" :disabled="statusLoading" @click="reloadStatus()">重试</button>
         </div>
         <div v-else-if="otherSession" class="control-alert warning" role="alert">
           <ShieldAlert :size="20"/>
@@ -430,7 +461,7 @@ onUnmounted(()=>{
           </section>
 
           <section class="control-card">
-            <header><ShieldCheck :size="20"/><div><h3>状态与安全</h3><span>{{stateHint}}</span></div></header>
+            <header><ShieldCheck :size="20"/><div><h3>状态与安全</h3><span>{{stateHint}}</span><span v-if="currentMotion" class="zq-current-motion">当前实际模式：{{currentMotion}}</span></div></header>
             <div v-if="states.length" class="state-grid">
               <button v-for="state in states" :key="state" class="state-button" :disabled="!session||sendingState||!status?.enabled" @click="sendState(state)"><component :is="stateIcons[state]??ArrowDown" :size="21"/><span class="state-label">{{stateLabel(state)}}<small v-if="stateKey(state)" class="state-key">{{stateKey(state)}}</small></span></button>
             </div>
@@ -442,7 +473,7 @@ onUnmounted(()=>{
             <p class="safety-note"><ShieldCheck :size="15"/>急停始终可用，不需要接管会话。</p>
           </section>
 
-          <section class="control-card camera-card">
+          <section v-if="robot.brand!=='engineai'" class="control-card camera-card">
             <header><Video :size="20"/><div><h3>前视画面</h3><span>{{camera?.available?`实时 ${camera.fps} fps · ${camera.width}×${camera.height}`:'等待机器人推流'}}</span></div></header>
             <div class="camera-frame">
               <img v-if="camera?.available" :src="cameraStreamUrl" alt="机器人前视画面" @error="onCameraError"/>
@@ -522,6 +553,19 @@ onUnmounted(()=>{
                   <Goal :size="18"/><span>{{item.label}}</span>
                 </button>
               </div>
+            </div>
+
+            <div v-if="boxingActions.length" class="action-group">
+              <p class="action-group-title">拳击模式下</p>
+              <div class="action-grid">
+                <button v-for="item in boxingActions" :key="item.id" class="action-button"
+                  :disabled="!session||sendingAction||!status?.enabled"
+                  :aria-label="`发送动作：${item.label}`" @click="sendAction(item.id)">
+                  <Gamepad2 :size="18"/><span>{{item.label}}</span>
+                </button>
+              </div>
+              <p class="movement-note">页面只确认组合拳输入已发送，不能据此判断机器人已完成动作。</p>
+              <p v-if="comboText" class="movement-note" role="status">{{comboText}}</p>
             </div>
 
             <div v-if="capabilities?.head" class="head-control">
@@ -610,6 +654,7 @@ onUnmounted(()=>{
 .control-card header>div{display:flex;flex-direction:column;gap:1px}
 .control-card h3{margin:0;font-size:15px;color:var(--ink)}
 .control-card header span{font-size:11px;color:var(--muted)}
+.control-card header .zq-current-motion{margin-top:5px;font-weight:600;color:#087f67}
 .dpad{display:grid;grid-template-columns:repeat(3,62px);grid-template-rows:repeat(3,62px);gap:9px;justify-content:center;margin:16px 0 12px}
 .pad{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border:1px solid var(--border);border-radius:15px;background:#f7fafb;color:var(--ink);cursor:pointer;touch-action:none;user-select:none;transition:background .12s,transform .12s,border-color .12s}
 .pad span{font-size:10px;color:var(--muted);font-weight:600}

@@ -65,6 +65,16 @@ BOOSTER_ACTION_SPECS = (
     {'id': 'power-kick', 'label': '大力踢球', 'mode': 'soccer', 'duration': 4},
 )
 
+ENGINEAI_STATES = ('idle', 'lock', 'stand', 'unlock', 'boxing')
+ENGINEAI_STATE_LABELS = {
+    'idle': '零力矩状态', 'lock': '阻尼状态', 'stand': '站立保持',
+    'unlock': '自然步态', 'boxing': '拳击模式',
+}
+ENGINEAI_ACTION_SPECS = tuple(
+    {'id': f'boxing-combo-{number}', 'label': f'组合拳 {number}', 'mode': 'boxing'}
+    for number in range(1, 5)
+)
+
 # Mini Pi 的镜像里没有 ~/action_library 与 ~/audio，机器人控制桥只接受
 # move / state / stop；平台按型号把动作白名单收窄，避免给操作员一个必然失败的
 # “跳舞1”按钮。Mini Hi 及以上型号仍按品牌白名单提供动作。
@@ -92,6 +102,13 @@ _CONTROL_ADAPTERS = {
         'actions': BOOSTER_ACTION_SPECS,
         # K1 的头部俯仰（RotateHeadWithTime）：负=抬头、正=低头，非阻尼模式可用。
         'head': True,
+    },
+    'engineai': {
+        'move': True,
+        'rotate': True,
+        'states': ENGINEAI_STATES,
+        'state_labels': ENGINEAI_STATE_LABELS,
+        'actions': ENGINEAI_ACTION_SPECS,
     },
 }
 

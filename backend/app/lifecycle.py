@@ -17,6 +17,9 @@ def create_subscriber(settings: Settings, ingest):
         transport = transports[settings.mqtt_transport]
     except KeyError as exc:
         raise ValueError('WONDERMEET_MQTT_TRANSPORT must be python or cpp_ros2') from exc
+    if transport is MQTTSubscriber:
+        return transport(settings.mqtt_host, int(settings.mqtt_port), settings.mqtt_prefix,
+                         ingest, getattr(ingest, 'event_handler', None))
     return transport(settings.mqtt_host, int(settings.mqtt_port), settings.mqtt_prefix, ingest)
 
 

@@ -7,7 +7,7 @@ from .models import (
 from .service import ControlError, ControlService
 
 
-def control_router(service: ControlService):
+def control_router(service: ControlService, zq_events=None):
     router = APIRouter(prefix='/api/v1')
 
     def run(work, *args, **kwargs):
@@ -27,6 +27,14 @@ def control_router(service: ControlService):
     @router.get('/robots/{robot_id}/control')
     def control_status(robot_id: str):
         return run(service.status, robot_id)
+
+    if zq_events is not None:
+        @router.get('/robots/{robot_id}/control/combo-status')
+        def combo_status(robot_id: str):
+            try:
+                return zq_events.status(robot_id)
+            except ValueError as exc:
+                raise HTTPException(404, str(exc)) from exc
 
     @router.post('/robots/{robot_id}/control/takeover')
     def takeover(robot_id: str, data: TakeoverRequest | None = None):

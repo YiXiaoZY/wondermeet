@@ -17,11 +17,12 @@ logger = logging.getLogger(__name__)
 
 
 class MQTTSubscriber:
-    def __init__(self, host, port, prefix, handler):
+    def __init__(self, host, port, prefix, handler, event_handler=None):
         if not host or not 1 <= port <= 65535 or not prefix or any(c in prefix for c in '+#'):
             raise ValueError('Invalid MQTT host, port or topic prefix')
         self.host, self.port, self.prefix = host, port, prefix.rstrip('/')
         self.handler = handler
+        self.event_handler = event_handler
         self.lock = threading.Lock()
         self.state = {'enabled': True, 'connected': False, 'subscribed': False, 'accepted': 0, 'rejected': 0}
         self.stopping = False
@@ -56,6 +57,8 @@ class MQTTSubscriber:
         with self.lock:
             self.state.update(connected=True, subscribed=False)
         client.subscribe(f'{self.prefix}/+/state', qos=1)
+        if self.event_handler is not None:
+            client.subscribe(f'{self.prefix}/+/control/events', qos=1)
 
     def on_subscribe(self, client, userdata, mid, reason_codes, properties):
         with self.lock:
@@ -69,7 +72,8 @@ class MQTTSubscriber:
 
     def on_message(self, client, userdata, message):
         try:
-            accepted = self.handler(message.topic, message.payload)
+            handler = self.event_handler if message.topic.endswith('/control/events') else self.handler
+            accepted = handler(message.topic, message.payload)
             with self.lock:
                 if accepted:
                     self.state['accepted'] += 1

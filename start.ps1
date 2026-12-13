@@ -45,7 +45,9 @@ if (-not $BindHost) { $BindHost = if ($env:HOST) { $env:HOST } else { '0.0.0.0' 
 if ($Port -lt 1 -or $Port -gt 65535) { Write-Fail 'PORT 必须是 1–65535 之间的整数。' }
 
 # ------------------------------------------------------------- python ----
-# The bundled/Linux .venv is not usable on Windows; use a separate .venv-win.
+# The bundled/Linux .venv is not usable on Windows. A deployed copy may include
+# a self-contained Windows runtime in .runtime; otherwise use .venv-win.
+$PortablePython = Join-Path $ProjectRoot '.runtime\python.exe'
 $VenvPython = Join-Path $ProjectRoot '.venv-win\Scripts\python.exe'
 
 function Test-Python($exe) {
@@ -54,7 +56,12 @@ function Test-Python($exe) {
     return ($LASTEXITCODE -eq 0)
 }
 
-if (-not (Test-Path $VenvPython)) {
+if (Test-Path $PortablePython) {
+    $PythonExe = $PortablePython
+    $PortableDlls = Join-Path $ProjectRoot '.runtime\Library\bin'
+    if (Test-Path $PortableDlls) { $env:PATH = "$PortableDlls;$env:PATH" }
+    Write-Step '使用项目自带的 Windows Python 运行环境'
+} elseif (-not (Test-Path $VenvPython)) {
     $candidates = @()
     if ($env:WONDERMEET_PYTHON) { $candidates += $env:WONDERMEET_PYTHON }
     $candidates += (Get-Command python, python3, py -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
@@ -72,14 +79,17 @@ if (-not (Test-Path $VenvPython)) {
     Write-Step "使用 Python：$basePython"
     & $basePython -m venv .venv-win
     if ($LASTEXITCODE -ne 0) { Write-Fail '创建 .venv-win 虚拟环境失败。' }
+    $PythonExe = $VenvPython
+} else {
+    $PythonExe = $VenvPython
 }
 
-if (-not (Test-Python $VenvPython)) { Write-Fail '.venv-win 中的 Python 不可用，删除该目录后重试。' }
+if (-not (Test-Python $PythonExe)) { Write-Fail '项目 Python 运行环境不可用。' }
 
-& $VenvPython -c "import fastapi, uvicorn, httpx, paho.mqtt.client" 2>$null
+& $PythonExe -c "import fastapi, uvicorn, httpx, paho.mqtt.client" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Step '安装 Python 依赖…'
-    & $VenvPython -m pip install -q --disable-pip-version-check -r backend\requirements.txt
+    & $PythonExe -m pip install -q --disable-pip-version-check -r backend\requirements.txt
     if ($LASTEXITCODE -ne 0) { Write-Fail 'pip 安装依赖失败，请检查网络或代理。' }
 }
 
@@ -136,7 +146,7 @@ $base = "http://${localHost}:$Port"
 $HealthProbe = 'import sys, urllib.request; o = urllib.request.build_opener(urllib.request.ProxyHandler({})); sys.stdout.write(o.open(sys.argv[1] + ''/api/v1/health'', timeout=2).read().decode())'
 
 if (Test-PortInUse $localHost $Port) {
-    $healthJson = (& $VenvPython -c $HealthProbe $base) 2>$null
+    $healthJson = (& $PythonExe -c $HealthProbe $base) 2>$null
     $running = $null
     if ($LASTEXITCODE -eq 0 -and $healthJson) {
         try { $running = ($healthJson | Out-String) | ConvertFrom-Json } catch { $running = $null }
@@ -167,5 +177,5 @@ foreach ($ip in $lanIps) { Write-Host "手机访问：http://${ip}:$Port（连�
 Write-Host 'Ctrl+C 停止服务。'
 Write-Host ''
 
-& $VenvPython -m uvicorn backend.app.main:app --host $BindHost --port $Port
+& $PythonExe -m uvicorn backend.app.main:app --host $BindHost --port $Port
 exit $LASTEXITCODE
