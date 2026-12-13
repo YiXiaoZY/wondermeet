@@ -1,10 +1,14 @@
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
 
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_GO2RTC_BIN = ROOT / 'tools' / 'go2rtc' / ('go2rtc.exe' if sys.platform == 'win32' else 'go2rtc')
+DAHUA_SUB_PATH = '/cam/realmonitor?channel=1&subtype=1'
+DAHUA_MAIN_PATH = '/cam/realmonitor?channel=1&subtype=0'
 
 
 def _truthy(value) -> bool:
@@ -32,6 +36,14 @@ class Settings:
     bridge_env: Mapping[str, str] = field(default_factory=dict, repr=False)
     control_enabled: bool = True
     control_lease_seconds: int = 15
+    # Venue cameras via go2rtc. go2rtc_bin=None disables the gateway (tests default).
+    go2rtc_bin: Path | None = None
+    go2rtc_api: str = '127.0.0.1:1984'
+    webrtc_port: int = 8555
+    camera_user: str = 'admin'
+    camera_password: str = field(default='', repr=False)
+    camera_sub_path: str = DAHUA_SUB_PATH
+    camera_main_path: str = DAHUA_MAIN_PATH
 
     @property
     def mqtt_enabled(self) -> bool:
@@ -58,4 +70,13 @@ class Settings:
             control_lease_seconds=_bounded_int(
                 os.environ.get('WONDERMEET_CONTROL_LEASE_SECONDS'), 15, 5, 120
             ),
+            go2rtc_bin=(
+                None if os.environ.get('WONDERMEET_GO2RTC_BIN', '').strip() == '0'
+                else Path(os.environ.get('WONDERMEET_GO2RTC_BIN', '').strip() or DEFAULT_GO2RTC_BIN)
+            ),
+            webrtc_port=_bounded_int(os.environ.get('WONDERMEET_WEBRTC_PORT'), 8555, 1024, 65535),
+            camera_user=os.environ.get('WONDERMEET_CAMERA_USER', 'admin').strip() or 'admin',
+            camera_password=os.environ.get('WONDERMEET_CAMERA_PASSWORD', ''),
+            camera_sub_path=os.environ.get('WONDERMEET_CAMERA_SUB_PATH', '').strip() or DAHUA_SUB_PATH,
+            camera_main_path=os.environ.get('WONDERMEET_CAMERA_MAIN_PATH', '').strip() or DAHUA_MAIN_PATH,
         )
