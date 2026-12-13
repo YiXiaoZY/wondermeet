@@ -25,6 +25,7 @@ from .telemetry.credentials import BridgeCredentials
 from .telemetry.legacy_http import LegacyPoller
 from .telemetry.mqtt import MQTTIngest
 from .telemetry.routes import telemetry_router
+from .venue_video import Go2rtcGateway
 from .video import FrameStore, camera_router as robot_camera_router
 from .web import VERSION, Frontend, health_router
 
@@ -41,6 +42,7 @@ def create_app(
     database = Database(settings.data_dir)
     robots = RobotStore(database)
     cameras = CameraStore(database)
+    venue_video = Go2rtcGateway(settings, cameras, http_transport)
     credentials = BridgeCredentials(database, dict(settings.bridge_env))
     demo = DemoService(robots)
     poller = LegacyPoller(robots, settings.mqtt_enabled, http_transport)
@@ -69,6 +71,7 @@ def create_app(
         settings, initialize=initialize, ingest=ingest, subscriber_factory=subscriber_factory,
         demo=demo, poller=poller, control=control, g1_control=g1_control,
         schedules=schedules, g1_ack_subscriber_factory=g1_ack_subscriber_factory,
+        venue_video=venue_video,
     )
     app = FastAPI(
         title='WonderMeet 本地工作台 API', version=VERSION, lifespan=lifespan
@@ -77,6 +80,7 @@ def create_app(
     app.state.control = control
     app.state.schedules = schedules
     app.state.frames = frames
+    app.state.venue_video = venue_video
     app.state.g1_control = g1_control
     app.state.g1_ack_ingest = g1_control.acks.ingest
     if settings.allowed_origins:
@@ -97,7 +101,7 @@ def create_app(
     app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))
-    app.include_router(venue_camera_router(cameras))
+    app.include_router(venue_camera_router(cameras, venue_video))
     app.include_router(robot_camera_router(frames, robots, credentials))
     frontend.install(app)
     return app

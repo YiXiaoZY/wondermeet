@@ -14,7 +14,7 @@
 - G1 只读采集服务协议与后台自动轮询（每 3 秒），接口校验协议、品牌、型号、编号和采集时间。
 - 设备与采集记录持久化到 SQLite；遥测到达时立即更新最新快照，历史超量记录在 15 秒内批量裁剪到最近 1000 条，界面显示最近 30 条。
 - 演示数据需要主动点「体验演示」载入，所有演示设备均带「演示」标识；可单独清除，不影响真实设备。默认数据库为空。
-- 监控点位添加、删除、持久化与视频占位。没有连接视频流，不显示虚假的摄像头在线状态。
+- 场馆监控：点位添加、删除、持久化；配置 go2rtc 后卡片直接播放摄像头实时画面（WebRTC 子码流），点开看高清主码流。未配置时只显示占位和原因，不显示虚假的在线状态。
 - 我的页面：工作人员名称、本地连接设置、接入帮助、数据说明、退出 / 进入本地工作台。工作人员名称仅存在当前浏览器，不是正式账号认证。
 
 ## 技术结构
@@ -110,6 +110,29 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 型号族目前只接入 `ZQ`；`PM01`、`SE01`、`T800` 在品牌目录里可见，但登记后仍显示「品牌接口待接入」，等对应机型的桥接字段核对后再开。
 - 只读：平台只订阅状态话题，不向 ZQ 发布任何控制 / 运动话题。
 - 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；`ZQ-001` 变为 online，设备详情显示「众擎 ZQ ROS2 → MQTT」。
+
+### 场馆监控视频（go2rtc + WebRTC）
+
+场馆摄像头不走机器人推帧通道，而是由后端拉起本地 **go2rtc** 视频网关：go2rtc 从摄像头拉 RTSP，H.264 不转码，直接以 WebRTC 推给浏览器。
+
+1. 下载 go2rtc Windows 版（`go2rtc_win64.zip`，GitHub AlexxIT/go2rtc Releases），把 `go2rtc.exe` 放到 `tools\go2rtc\go2rtc.exe`（该目录已在 `.gitignore`）。
+2. 在 `.env` 写摄像头账号：`WONDERMEET_CAMERA_USER=admin`、`WONDERMEET_CAMERA_PASSWORD=...`。默认按大华路径拉流（子码流 `subtype=1`，主码流 `subtype=0`），海康等其他品牌用 `WONDERMEET_CAMERA_SUB_PATH` / `WONDERMEET_CAMERA_MAIN_PATH` 改。
+3. `.\start.ps1` 启动后，后端自动生成 `backend/data/go2rtc.yaml` 并拉起 go2rtc；增删点位会自动重载。`.\stop.ps1` 会一并结束 go2rtc。
+4. 手机等其他设备观看时，Windows 防火墙需放行 WebRTC 端口 `8555`（TCP 和 UDP，可用 `WONDERMEET_WEBRTC_PORT` 改）。首次运行 go2rtc 时系统弹窗选「允许专用网络」即可。
+
+安全设计：
+
+- 生成的 `go2rtc.yaml` 只含 `${WM_CAM_PASS}` 这类引用，密码只通过子进程环境变量传给 go2rtc，不落盘。
+- go2rtc 管理 API 只监听 `127.0.0.1:1984`，且每次启动生成随机口令（`local_auth`），网页无法改写它的配置；go2rtc 自带的 RTSP 转发服务（8554）已关闭。
+- 浏览器只把 SDP offer 发给 `POST /api/v1/cameras/{id}/webrtc`（`quality=sub|hd`），后端代为转发，前端拿不到 RTSP 地址和密码。
+- 视频不落盘、不录像，录像仍由现场 NVR 负责。
+
+注意事项：
+
+- 浏览器 WebRTC 只普遍支持 H.264。若某路黑屏而状态正常，到摄像头网页把对应码流编码改成 H.264（大华子码流通常默认 H.264，主码流可能是 H.265）。
+- 进入「场馆监控」页后所有卡片立即连接并持续实时播放（子码流），断线 3 秒后自动重连；离开该页才断开。16 路子码流约 704×576，局域网带宽可承受，手机流量模式下注意用量。
+- 卡片右下角按钮可全屏：全屏时自动切到高清主码流，浏览器解不了（如 H.265）会在 8 秒内退回子码流；点卡片本身打开高清弹窗，弹窗里同样可全屏。
+- 接口：`GET /api/v1/cameras`（`status`: `ready` / `starting` / `error` / `unconfigured`，附 `status_reason`）、`GET /api/v1/cameras/gateway`、`POST /api/v1/cameras/{id}/webrtc`。同一 IP 不能重复登记（409）。
 
 ### 机器人视频（相机推流）
 

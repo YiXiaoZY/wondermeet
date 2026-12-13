@@ -59,6 +59,7 @@ def application_lifespan(
     g1_control=None,
     schedules=None,
     g1_ack_subscriber_factory=create_g1_ack_subscriber,
+    venue_video=None,
 ):
     @asynccontextmanager
     async def lifespan(app):
@@ -67,6 +68,10 @@ def application_lifespan(
         app.state.control_publisher = None
         app.state.g1_ack = None
         async with AsyncExitStack() as stack:
+            if venue_video is not None:
+                # Cameras are registered by initialize(); go2rtc gets the full list.
+                stack.push_async_callback(asyncio.to_thread, venue_video.stop)
+                await asyncio.to_thread(venue_video.start)
             if settings.mqtt_enabled:
                 subscriber = subscriber_factory(settings, ingest)
                 stack.push_async_callback(asyncio.to_thread, subscriber.stop)

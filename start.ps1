@@ -174,6 +174,17 @@ Write-Host 'WonderMeet 本地工作台' -ForegroundColor Green
 Write-Host "电脑访问：http://localhost:$Port"
 Write-Host "接口文档：http://localhost:$Port/docs"
 foreach ($ip in $lanIps) { Write-Host "手机访问：http://${ip}:$Port（连接同一 Wi-Fi，防火墙需允许 $Port 端口）" }
+$go2rtcBin = if ($env:WONDERMEET_GO2RTC_BIN) { $env:WONDERMEET_GO2RTC_BIN } else { Join-Path $ProjectRoot 'tools\go2rtc\go2rtc.exe' }
+$webrtcPort = if ($env:WONDERMEET_WEBRTC_PORT) { $env:WONDERMEET_WEBRTC_PORT } else { 8555 }
+if ($env:WONDERMEET_GO2RTC_BIN -eq '0') {
+    Write-Host '场馆视频：已按 .env 关闭视频网关。'
+} elseif (-not (Test-Path $go2rtcBin)) {
+    Write-Host "场馆视频：未找到 $go2rtcBin，视频网关不启动（安装方法见 README「场馆监控视频」）。" -ForegroundColor Yellow
+} elseif (-not $env:WONDERMEET_CAMERA_PASSWORD) {
+    Write-Host '场馆视频：.env 未设置 WONDERMEET_CAMERA_PASSWORD，视频网关不启动。' -ForegroundColor Yellow
+} else {
+    Write-Host "场馆视频：go2rtc 随后端启动，WebRTC 端口 $webrtcPort（TCP/UDP；手机观看需在防火墙放行）。"
+}
 Write-Host 'Ctrl+C 停止服务。'
 Write-Host ''
 

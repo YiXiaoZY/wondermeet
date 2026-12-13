@@ -100,6 +100,19 @@ if ($roots.Count -eq 0) {
     }
 }
 
+# ------------------------------------------------- go2rtc video gateway ----
+# go2rtc is a child of the backend and normally dies with the tree above; this
+# also catches one left behind by a crashed backend (it would block port 1984).
+$go2rtcDir = (Join-Path $ProjectRoot 'tools\go2rtc').ToLowerInvariant()
+$orphans = @(Get-CimInstance Win32_Process -Filter "Name='go2rtc.exe'" -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($go2rtcDir)
+})
+foreach ($proc in $orphans) {
+    if ($DryRun) { Write-Step "[DryRun] 将结束视频网关 go2rtc PID $($proc.ProcessId)"; continue }
+    Write-Step "结束视频网关 go2rtc PID $($proc.ProcessId)"
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+}
+
 # ------------------------------------------------------- port verification ----
 function Test-PortInUse([string]$targetHost, [int]$targetPort) {
     $client = New-Object System.Net.Sockets.TcpClient

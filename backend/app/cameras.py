@@ -1,10 +1,14 @@
 import secrets
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from .common import now, validate_lan_ip
 from .database import Database
+from .venue_video import GatewayError, GatewayUnavailable
+
+MAX_SDP_BYTES = 64 * 1024
 
 
 class CameraCreate(BaseModel):
@@ -12,6 +16,16 @@ class CameraCreate(BaseModel):
     ip: str
     zone: str = Field(default='主展厅', min_length=1, max_length=40)
     _ip = field_validator('ip')(validate_lan_ip)
+
+
+class WebRTCOffer(BaseModel):
+    type: Literal['offer'] = 'offer'
+    sdp: str = Field(min_length=10, max_length=MAX_SDP_BYTES)
+    quality: Literal['sub', 'hd'] = 'sub'
+
+
+class DuplicateCamera(ValueError):
+    pass
 
 
 class CameraStore:
@@ -31,9 +45,15 @@ class CameraStore:
         with self.database.connect() as db:
             return db.execute('SELECT * FROM cameras ORDER BY created_at DESC').fetchall()
 
+    def get(self, camera_id: str):
+        with self.database.connect() as db:
+            return db.execute('SELECT * FROM cameras WHERE id=?', (camera_id,)).fetchone()
+
     def create(self, data: CameraCreate):
         record = {'id': secrets.token_hex(8), **data.model_dump(), 'created_at': now()}
         with self.database.connect() as db:
+            if db.execute('SELECT 1 FROM cameras WHERE ip=?', (record['ip'],)).fetchone():
+                raise DuplicateCamera(record['ip'])
             db.execute('INSERT INTO cameras VALUES (:id,:name,:ip,:zone,:created_at)', record)
         return record
 
@@ -42,20 +62,52 @@ class CameraStore:
             return db.execute('DELETE FROM cameras WHERE id=?', (camera_id,)).rowcount != 0
 
 
-def camera_router(store: CameraStore):
+STATUS_BY_STATE = {'running': 'ready', 'starting': 'starting', 'error': 'error'}
+
+
+def camera_router(store: CameraStore, gateway):
     router = APIRouter(prefix='/api/v1')
+
+    def view(row) -> dict:
+        gateway_status = gateway.status()
+        return {
+            **dict(row),
+            'status': STATUS_BY_STATE.get(gateway_status['state'], 'unconfigured'),
+            'status_reason': gateway_status['reason'],
+        }
 
     @router.get('/cameras')
     def cameras():
-        return [{**dict(row), 'status': 'unconfigured'} for row in store.list()]
+        return [view(row) for row in store.list()]
+
+    @router.get('/cameras/gateway')
+    def gateway_status():
+        return gateway.status()
 
     @router.post('/cameras', status_code=201)
     def create_camera(data: CameraCreate):
-        return {**store.create(data), 'status': 'unconfigured'}
+        try:
+            record = store.create(data)
+        except DuplicateCamera as exc:
+            raise HTTPException(409, f'监控 IP {exc} 已登记') from exc
+        gateway.reload()
+        return view(record)
 
     @router.delete('/cameras/{camera_id}', status_code=204)
     def delete_camera(camera_id: str):
         if not store.delete(camera_id):
             raise HTTPException(404, '监控点位不存在')
+        gateway.reload()
+
+    @router.post('/cameras/{camera_id}/webrtc')
+    async def camera_webrtc(camera_id: str, offer: WebRTCOffer):
+        if store.get(camera_id) is None:
+            raise HTTPException(404, '监控点位不存在')
+        try:
+            return await gateway.offer(camera_id, offer.quality, offer.sdp)
+        except GatewayUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except GatewayError as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     return router
