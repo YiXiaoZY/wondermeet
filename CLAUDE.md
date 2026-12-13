@@ -12,7 +12,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `backend/app/telemetry/` — MQTT 验签、密钥选择、订阅传输（Python paho 或 C++ 接收进程）、旧 HTTP 采集和遥测路由。共享遥测模型 `Snapshot` 在 `backend/app/snapshots.py`。
 - `backend/app/control/` — 单机接管、群控、能力/动作白名单、会话租约和独立 MQTT 控制发布。
 - `backend/app/schedules/` — 定时任务：动作/状态时间线、单机与群控执行、循环/停止/运行日志，SQLite 持久化。
-- `backend/app/cameras.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
+- `backend/app/cameras.py`、`venue_video.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位与 WebRTC 信令代理、go2rtc 视频网关进程管理（`tools/go2rtc/go2rtc.exe`，密码只走环境变量）、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
 - `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`，定时任务测试在 `backend/tests/test_schedules.py`。
 - `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`，定时任务编辑器为 `SchedulePanel.vue`。
 - `docs/` — 控制通道、定时任务、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。

@@ -9,6 +9,7 @@ __pycache__/
 .env.*
 !.env.example
 work/
+tools/go2rtc/
 bridge/ros2_ws/build/
 bridge/ros2_ws/install/
 bridge/ros2_ws/log/

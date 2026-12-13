@@ -18,7 +18,8 @@ export type GroupControlStatus = {enabled:boolean;brand:string;reason:string|nul
 export type GroupTurnDirection = 'turn_left'|'turn_right'
 export type GroupCommand = {type:'state';state:string}|{type:'action';action_id:string}|{type:'move';direction:GroupTurnDirection}|{type:'stop'}
 export type GroupCommandResult = {group_id:string;command:GroupCommand;accepted:{robot_id:string;sequence:number}[];rejected:{robot_id:string;reason:string;code?:string}[]}
-export type Camera = {id:string;name:string;ip:string;zone:string;status:string}
+export type Camera = {id:string;name:string;ip:string;zone:string;status:'ready'|'starting'|'error'|'unconfigured'|string;status_reason?:string}
+export type CameraGateway = {state:'running'|'starting'|'error'|'unconfigured'|'stopped'|string;reason:string}
 
 export type ScheduleStatus='scheduled'|'pending'|'running'|'stopping'|'done'|'stopped'|'failed'|'disabled'
 export type ScheduleStepInput =
