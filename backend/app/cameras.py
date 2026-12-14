@@ -1,11 +1,12 @@
 import secrets
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 
 from .common import now, validate_lan_ip
 from .database import Database
+from .venue_nvr import NvrChannelNotFound, NvrError, NvrUnavailable
 from .venue_video import GatewayError, GatewayUnavailable
 
 MAX_SDP_BYTES = 64 * 1024
@@ -65,7 +66,7 @@ class CameraStore:
 STATUS_BY_STATE = {'running': 'ready', 'starting': 'starting', 'error': 'error'}
 
 
-def camera_router(store: CameraStore, gateway):
+def camera_router(store: CameraStore, gateway, nvr=None):
     router = APIRouter(prefix='/api/v1')
 
     def view(row) -> dict:
@@ -83,6 +84,29 @@ def camera_router(store: CameraStore, gateway):
     @router.get('/cameras/gateway')
     def gateway_status():
         return gateway.status()
+
+    @router.get('/cameras/nvr')
+    async def nvr_status():
+        if nvr is None:
+            return {'state': 'unconfigured', 'reason': '未启用录像机', 'device': None, 'channels': [], 'disks': []}
+        return await nvr.status()
+
+    @router.get('/cameras/{camera_id}/snapshot')
+    async def camera_snapshot(camera_id: str):
+        row = store.get(camera_id)
+        if row is None:
+            raise HTTPException(404, '监控点位不存在')
+        if nvr is None:
+            raise HTTPException(503, '未启用录像机')
+        try:
+            image = await nvr.snapshot(row['ip'])
+        except NvrUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except NvrChannelNotFound as exc:
+            raise HTTPException(404, f'录像机里没有 {row["ip"]} 这路摄像头') from exc
+        except NvrError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return Response(image, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
 
     @router.post('/cameras', status_code=201)
     def create_camera(data: CameraCreate):

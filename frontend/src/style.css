@@ -45,4 +45,4 @@
 @media(max-width:540px){.arm-block{padding:11px 12px}.joint-chip{padding:4px 7px}}
 .detail-metrics.metrics-packs{grid-template-columns:repeat(4,1fr)}
 @media(max-width:540px){.detail-metrics.metrics-packs{grid-template-columns:repeat(2,1fr)}}
-.camera-live{cursor:pointer;background:#0f1a1f}.camera-live .camera-label{z-index:1}.camera-viewer{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0f1a1f}
+.camera-badges{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.nvr-online{color:#3d9a78}.nvr-offline{color:#d0574f}.camera-live{cursor:pointer;background:#0f1a1f}.camera-live .camera-label{z-index:1}.camera-viewer{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0f1a1f}

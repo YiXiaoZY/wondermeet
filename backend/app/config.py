@@ -44,6 +44,11 @@ class Settings:
     camera_password: str = field(default='', repr=False)
     camera_sub_path: str = DAHUA_SUB_PATH
     camera_main_path: str = DAHUA_MAIN_PATH
+    # Hikvision NVR (ISAPI, read-only): channel status, disks, JPEG snapshots.
+    nvr_host: str = ''
+    nvr_port: int = 80
+    nvr_user: str = 'admin'
+    nvr_password: str = field(default='', repr=False)
 
     @property
     def mqtt_enabled(self) -> bool:
@@ -79,4 +84,8 @@ class Settings:
             camera_password=os.environ.get('WONDERMEET_CAMERA_PASSWORD', ''),
             camera_sub_path=os.environ.get('WONDERMEET_CAMERA_SUB_PATH', '').strip() or DAHUA_SUB_PATH,
             camera_main_path=os.environ.get('WONDERMEET_CAMERA_MAIN_PATH', '').strip() or DAHUA_MAIN_PATH,
+            nvr_host=os.environ.get('WONDERMEET_NVR_HOST', '').strip(),
+            nvr_port=_bounded_int(os.environ.get('WONDERMEET_NVR_PORT'), 80, 1, 65535),
+            nvr_user=os.environ.get('WONDERMEET_NVR_USER', 'admin').strip() or 'admin',
+            nvr_password=os.environ.get('WONDERMEET_NVR_PASSWORD', ''),
         )

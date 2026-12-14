@@ -25,6 +25,7 @@ from .telemetry.credentials import BridgeCredentials
 from .telemetry.legacy_http import LegacyPoller
 from .telemetry.mqtt import MQTTIngest
 from .telemetry.routes import telemetry_router
+from .venue_nvr import NvrClient
 from .venue_video import Go2rtcGateway
 from .video import FrameStore, camera_router as robot_camera_router
 from .web import VERSION, Frontend, health_router
@@ -43,6 +44,7 @@ def create_app(
     robots = RobotStore(database)
     cameras = CameraStore(database)
     venue_video = Go2rtcGateway(settings, cameras, http_transport)
+    venue_nvr = NvrClient(settings, http_transport)
     credentials = BridgeCredentials(database, dict(settings.bridge_env))
     demo = DemoService(robots)
     poller = LegacyPoller(robots, settings.mqtt_enabled, http_transport)
@@ -81,6 +83,7 @@ def create_app(
     app.state.schedules = schedules
     app.state.frames = frames
     app.state.venue_video = venue_video
+    app.state.venue_nvr = venue_nvr
     app.state.g1_control = g1_control
     app.state.g1_ack_ingest = g1_control.acks.ingest
     if settings.allowed_origins:
@@ -101,7 +104,7 @@ def create_app(
     app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))
-    app.include_router(venue_camera_router(cameras, venue_video))
+    app.include_router(venue_camera_router(cameras, venue_video, venue_nvr))
     app.include_router(robot_camera_router(frames, robots, credentials))
     frontend.install(app)
     return app
