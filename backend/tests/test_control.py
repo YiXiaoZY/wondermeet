@@ -14,6 +14,8 @@ TOKEN = 'hightorque-token'
 NUMBER = 'HQ-001'
 BOOSTER_TOKEN = 'booster-token'
 BOOSTER_NUMBER = 'K1-001'
+ENGINEAI_TOKEN = 'engineai-token'
+ENGINEAI_NUMBER = 'PM01-001'
 
 
 class FakePublisher:
@@ -122,6 +124,51 @@ def decode_booster(envelope):
     return json.loads(payload)
 
 
+def make_engineai(client, number=ENGINEAI_NUMBER, name='众擎 PM01 测试机',
+                  model='PM01', ip='192.168.1.134', zone='主展厅'):
+    response = client.post('/api/v1/robots', json={
+        'number': number,
+        'name': name,
+        'brand': 'engineai',
+        'model': model,
+        'ip': ip,
+        'zone': zone,
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def ingest_engineai(client, number=ENGINEAI_NUMBER, task='idle', available=('passive',)):
+    body = {
+        'schema': 'wondermeet.engineai.v1',
+        'brand': 'engineai',
+        'model': 'PM01',
+        'device_number': number,
+        'state': {
+            'observed_at': datetime.now(timezone.utc).isoformat(),
+            'operating_state': task,
+            'current_motion_task': task,
+            'available_transition_motions': list(available),
+            'health_status': 'normal',
+            'diagnostic_scope': 'EngineAI ROS 2 /motion/motion_state',
+        },
+    }
+    payload = json.dumps(body, ensure_ascii=False, separators=(',', ':'))
+    signature = hmac.new(ENGINEAI_TOKEN.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    client.app.state.mqtt_ingest(
+        f'wondermeet/robot/{number}/state',
+        json.dumps({'payload': payload, 'signature': signature}, ensure_ascii=False),
+    )
+
+
+def decode_engineai(envelope):
+    outer = json.loads(envelope)
+    payload = outer['payload']
+    expected = hmac.new(ENGINEAI_TOKEN.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    assert outer['signature'] == expected
+    return json.loads(payload)
+
+
 @pytest.fixture
 def publisher():
     return FakePublisher()
@@ -134,7 +181,8 @@ def client(tmp_path, publisher):
         poll=False,
         control_enabled=True,
         bridge_env={'WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN': TOKEN,
-                    'WONDERMEET_BOOSTER_BRIDGE_TOKEN': BOOSTER_TOKEN},
+                    'WONDERMEET_BOOSTER_BRIDGE_TOKEN': BOOSTER_TOKEN,
+                    'WONDERMEET_ENGINEAI_BRIDGE_TOKEN': ENGINEAI_TOKEN},
     )
     with TestClient(create_app(configured, control_publisher=publisher)) as test_client:
         yield test_client
@@ -426,6 +474,108 @@ def test_expired_session_is_stopped_and_dropped(client, publisher):
         'session_id': session_id, 'action': 'move', 'direction': 'forward',
     })
     assert response.status_code == 409
+
+
+def test_engineai_pm01_exposes_only_the_three_confirmed_states(client, publisher):
+    robot = make_engineai(client)
+    ingest_engineai(client)
+    status = client.get(f"/api/v1/robots/{robot['id']}/control").json()
+    assert status['supported'] is True
+    assert status['online'] is True
+    capabilities = status['capabilities']
+    # PM01 首期只开放图像中三键对应的原厂状态，不开放移动、动作和群控。
+    assert capabilities['move'] is False
+    assert capabilities['rotate'] is False
+    assert capabilities['states'] == ['idle', 'lock', 'stand']
+    assert capabilities['state_labels'] == {
+        'idle': '零力矩状态', 'lock': '阻尼状态', 'stand': '预备站立',
+    }
+    assert capabilities['state_keys'] == {
+        'idle': 'LB + Start', 'lock': 'LB + RB', 'stand': 'LB + A',
+    }
+    assert capabilities['actions'] == []
+    assert status['current_motion_task'] == 'idle'
+    assert status['available_transition_motions'] == ['passive']
+    assert client.get('/api/v1/control/group?brand=engineai').json()['enabled'] is False
+
+    session_id = client.post(
+        f"/api/v1/robots/{robot['id']}/control/takeover", json={'operator': '测试员'}
+    ).json()['session_id']
+    before = len(publisher.messages)
+    for command in (
+        {'action': 'move', 'direction': 'forward'},
+        {'action': 'action', 'action_id': 'boxing-combo-1'},
+        {'action': 'state', 'state': 'unlock'},
+        {'action': 'state', 'state': 'stand'},
+    ):
+        response = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+            'session_id': session_id, **command,
+        })
+        assert response.status_code == 409, response.text
+        assert response.json()['detail'] in (
+            '该设备不支持移动控制', '该设备不支持此动作', '该设备不支持此状态指令',
+            '原厂当前状态不允许直接切换到该姿态',
+        )
+    assert len(publisher.messages) == before
+
+    # idle → passive 在原厂状态机白名单内，平台只映射为 lock 并发布状态指令。
+    lock = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'state', 'state': 'lock',
+    })
+    assert lock.status_code == 200, lock.text
+    topic, envelope = publisher.messages[-1]
+    assert topic == 'wondermeet/robot/PM01-001/control'
+    message = decode_engineai(envelope)
+    assert message['brand'] == 'engineai'
+    assert message['model'] == 'PM01'
+    assert message['device_number'] == 'PM01-001'
+    assert message['command']['action'] == 'state'
+    assert message['command']['state'] == 'lock'
+    issued = datetime.fromisoformat(message['command']['issued_at'])
+    expires = datetime.fromisoformat(message['command']['expires_at'])
+    assert 29 <= (expires - issued).total_seconds() <= 31
+
+    # 被动状态回报后，原厂允许 passive → pd_stand；平台按钮值仍叫 stand。
+    ingest_engineai(client, task='passive', available=('idle', 'pd_stand'))
+    stand = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'state', 'state': 'stand',
+    })
+    assert stand.status_code == 200, stand.text
+    assert decode_engineai(publisher.messages[-1][1])['command']['state'] == 'stand'
+
+
+def test_engineai_pm01_release_and_expiry_never_auto_damp(client, publisher):
+    robot = make_engineai(client)
+    ingest_engineai(client)
+    session_id = client.post(
+        f"/api/v1/robots/{robot['id']}/control/takeover", json={}
+    ).json()['session_id']
+    before = len(publisher.messages)
+    # 释放接管不能把处于站立保持的 PM01 切到阻尼姿态。
+    release = client.post(
+        f"/api/v1/robots/{robot['id']}/control/release", json={'session_id': session_id}
+    )
+    assert release.status_code == 204
+    assert len(publisher.messages) == before
+
+    session_id = client.post(
+        f"/api/v1/robots/{robot['id']}/control/takeover", json={}
+    ).json()['session_id']
+    control = client.app.state.control
+    real_clock = control.clock
+    control.clock = lambda: real_clock() + 100
+    control.sweep()
+    control.clock = real_clock
+    assert control.sessions == {}
+    assert len(publisher.messages) == before
+
+    # 显式急停仍然必须立即发布 stop（桥端映射到 passive）。
+    stop = client.post(f"/api/v1/robots/{robot['id']}/control/stop", json={})
+    assert stop.status_code == 200, stop.text
+    assert len(publisher.messages) == before + 1
+    command = decode_engineai(publisher.messages[-1][1])['command']
+    assert command['action'] == 'stop'
+    assert command['session_id'] == 'emergency-stop'
 
 
 def test_control_disabled_returns_503(tmp_path, publisher):

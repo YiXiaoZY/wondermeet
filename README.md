@@ -4,12 +4,12 @@
 
 ## 目前已实现
 
-- 品牌入口：宇树科技、高擎机器人、未来动力机器人、Booster机器人、众擎机器人、智元机器人。品牌卡片是入口预设；目前宇树 G1、高擎 Mini Hi/Pi、Booster K1、智元 X2、未来动力 Vlai X1、众擎 ZQ 已接通 MQTT，其余品牌尚未验证。机器人插画为概念示意，不是产品照片。型号可手动输入，预设型号仅用于填写提示，未来动力具体机型待现场确认。
+- 品牌入口：宇树科技、高擎机器人、未来动力机器人、Booster机器人、众擎机器人、智元机器人。品牌卡片是入口预设；目前宇树 G1、高擎 Mini Hi/Pi、Booster K1、智元 X2、未来动力 Vlai X1、众擎 ZQ 已接通 MQTT；众擎 PM01 的遥测与控制桥接代码已在本仓库实现，尚待实机联调；其余品牌尚未验证。机器人插画为概念示意，不是产品照片。型号可手动输入，预设型号仅用于填写提示，未来动力具体机型待现场确认。
 - 品牌下多设备列表、搜索、在线 / 告警筛选、设备详情、最近采集记录。
 - 添加设备：品牌、型号、编号、名称、局域网 IPv4、采集服务端口、区域。编号全局唯一，真实设备 IP + 端口不可重复；同一 IP 可配置不同采集服务端口。
 - 删除设备：进入设备详情后点底部「移除设备」并确认。删除会同时清除该设备的采集历史（缓存位），释放编号与 IP + 端口占用，数据库开启了增量自动回收，腾出的页会归还文件，可立即用同一编号重新添加。
 - 修改设备信息：添加设备后，进入设备详情点「设备名称」或「设备型号」右侧的「修改」；名称最多 60 字，型号最多 40 字（高擎可选 Mini Hi / Mini Hi_Plus / Mini Pi / Mini Pi+，也可手输），编号、IP、端口等登记信息固定不变，修改不影响采集。
-- 接管控制台：设备详情内点「进入控制台」，用 W/A/S/D 前后左右、Q/E 左右转，移动固定使用机器人默认速度，松开按键即停止；高擎机器人额外提供站立 / 解锁 / 锁定 / 蹲下四个状态键、动作按钮（当前示例为「跳舞1」，Mini Pi 型号没有动作库，按钮按型号隐藏）和急停。动作也可以由机器人侧手柄 `LT + RT + 十字键上` 触发，但手柄识别需在机器人侧实现。平台侧接口已接通但默认关闭，需在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1`；机器人侧控制桥尚未实现。
+- 接管控制台：设备详情内点「进入控制台」，用 W/A/S/D 前后左右、Q/E 左右转，移动固定使用机器人默认速度，松开按键即停止；高擎机器人额外提供站立 / 解锁 / 锁定 / 蹲下四个状态键、动作按钮（当前示例为「跳舞1」，Mini Pi 型号没有动作库，按钮按型号隐藏）和急停。动作也可以由机器人侧手柄 `LT + RT + 十字键上` 触发，但手柄识别需在机器人侧实现。众擎 PM01 只有「零力矩（LB+Start）/ 阻尼（LB+RB）/ 预备站立（LB+A）」三个状态键，没有移动、动作或定时任务入口；释放接管、租约到期和定时任务结束不会自动让它切到阻尼，只有控制台的显式急停才发送 `stop`。平台侧接口已接通但默认关闭，需在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1`；机器人侧控制桥目前只有众擎 PM01 已实现（尚未实机联调），其他品牌尚未实现。
 - 定时任务：把控制台支持的状态切换和动作编成时间线，用开关控制运行，支持单机与群控；动作库由后端白名单下发，可拖动排序、设置每一步的收尾等待、重复轮次和轮次间隔。打开开关立即执行，关闭即停止并释放控制权；任务跑完或失败后开关自动关闭，避免任务一直挂着。详见 [定时任务（动作编排）](docs/scheduled-tasks.md)。
 - G1 只读采集服务协议与后台自动轮询（每 3 秒），接口校验协议、品牌、型号、编号和采集时间。
 - 设备与采集记录持久化到 SQLite；遥测到达时立即更新最新快照，历史超量记录在 15 秒内批量裁剪到最近 1000 条，界面显示最近 30 条。
@@ -23,7 +23,7 @@
 frontend/       Vue 3 + TypeScript + Vite + SVG/Lucide，响应式界面
 backend/app/    FastAPI + SQLite，本地持久化和查询 API
 backend/tests/  API 数据校验、采集协议、时效及隔离测试
-bridge/ros2_ws/ 独立 C++ ROS2 → MQTT 包（wondermeet_g1_mqtt：G1 + 平台接收端；wondermeet_booster_mqtt：Booster K1）
+bridge/ros2_ws/ 独立 ROS2 → MQTT 包（wondermeet_g1_mqtt：G1 + 平台接收端；wondermeet_booster_mqtt：Booster K1；wondermeet_engineai_mqtt：众擎 PM01 只读遥测 + 独立控制桥，Python）
 bridge/         保留的 SDK2 → HTTP 适配器
 start.sh        单一端口启动，后端同时提供已构建的前端
 ```
@@ -38,24 +38,24 @@ start.sh        单一端口启动，后端同时提供已构建的前端
 
 ### 接管控制（平台侧）
 
-控制台只是平台侧的一端。现有高擎 ROS1 桥、宇树 / Booster / 智元 / 未来动力桥都保持只读；仓库里还没有机器人侧控制桥，所以现在点按键会发布控制消息，但真实机器人不会动作。上线前必须先写控制桥，并逐项核对实机服务名、参数和急停行为。
+控制台只是平台侧的一端。目前只有众擎 PM01 新增了独立控制桥（代码与离线测试完成，尚未实机联调）；高擎 ROS1 桥、宇树 / Booster / 智元 / 未来动力桥都保持只读，这些品牌还没有机器人侧控制桥，所以现在点按键会发布控制消息，但真实机器人不会动作。上线前必须先写控制桥，并逐项核对实机服务名、参数和急停行为。
 
 给机器人侧的实现文档见 [接管控制通道接口文档](docs/robot-control-channel.md)：含 HTTP 接口、MQTT 报文/验签、TTL/看门狗、动作语义、安全规则和联调验收用例；本期「跳舞1 + 手柄组合键」的机器人侧需求见 [机器人侧动作接入需求](docs/robot-side-action-requirements.md)。
 
-- 入口：真实设备详情 → 「进入控制台」。只有 `backend/app/control/capabilities.py` 登记了控制适配器的品牌才显示入口，目前有高擎 Mini Hi/Pi 与 Booster K1。
+- 入口：真实设备详情 → 「进入控制台」。只有 `backend/app/control/capabilities.py` 登记了控制适配器的品牌才显示入口，目前有高擎 Mini Hi/Pi、Booster K1 与众擎 PM01（PM01 仅三个状态键，无移动/动作）。
 - 开关：默认开启；`.env` 中设 `WONDERMEET_CONTROL_ENABLED=0` 可关闭。租约默认 15 秒，可用 `WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。
 - HTTP：`GET /api/v1/robots/{id}/control`、`POST .../control/takeover`、`.../heartbeat`、`.../commands`、`.../stop`、`.../release`。同一台机器人同时只允许一个接管会话，第二个接管返回 409；未启用返回 503。
 - 群控：高擎 / Booster K1 品牌页 → 「群控」，可选同一型号的 1 台及以上在线真实设备，统一执行状态（高擎为站立 / 解锁 / 锁定 / 蹲下；K1 为阻尼 / 准备 / 行走 / 足球 / 舞狮模式）、动作白名单或左转/右转；左转/右转按住即发、松开停止，不需要二次确认，前后左右运动仍回单机控制台。接口为 `GET /api/v1/control/group?brand=<品牌>` 和 `POST /api/v1/control/group/commands`，开放名单在 `backend/app/control/capabilities.py` 的 `GROUP_BRANDS`；同型号/在线/真实设备全部预检通过才发布，已被单机接管的机器人会拒绝整批。群控不建立租约，使用 `group-` 前缀的一次性 `session_id`，MQTT 报文与单机指令相同；结果只表示「平台已发送」，不表示机器人已执行。K1 动作需机器人处于对应模式（舞狮四步先准备再行走/表演），机器人侧接入方案见 [2026-12-04 群控转向方案](docs/2026-12-04.md) 与 [K1 控制方案](docs/booster-k1-control-plan.md)。
-- 指令：`move` 支持 `forward/backward/left/right/turn_left/turn_right`，`state` 支持 `stand/unlock/lock/crouch`，速度字段固定为 `default`。
+- 指令：`move` 支持 `forward/backward/left/right/turn_left/turn_right`，`state` 支持 `stand/unlock/lock/crouch`，速度字段固定为 `default`。众擎 PM01 只支持 `state` 的 `idle/lock/stand`（对应零力矩 / 阻尼 / 预备站立），不接受 `move` 和 `action`；`stop` 映射为 `passive`（阻尼），仅在显式急停时发送，详见 [众擎 PM01 接入说明](docs/engineai-pm01-bridge.md)。
 - MQTT：平台向 `wondermeet/robot/<device_number>/control` 发布 QoS 1 消息，外层仍是 `{payload, signature}` HMAC-SHA256 信封；内层 `schema=wondermeet.control.v1`，`command` 含 `session_id/sequence/action/direction|state|action_id/speed/issued_at/expires_at`。`move` 800 ms 过期，`state` 30 秒，`stop` 5 秒，一次性 `action` 10 秒；`action_id` 只来自能力白名单。
-- 安全：会话只授权指令，不维持运动；松开按键、页面隐藏、关闭页面和断网都会停止。`stop` 不要求有效会话，平台侧始终接受。控制消息与遥测使用同一品牌密钥，但走独立话题和独立 MQTT 客户端。
+- 安全：会话只授权指令，不维持运动；松开按键、页面隐藏、关闭页面和断网都会停止。`stop` 不要求有效会话，平台侧始终接受。控制消息与遥测使用同一品牌密钥，但走独立话题和独立 MQTT 客户端。**众擎 PM01 例外**：状态切换是姿态指令，释放接管、租约到期、关闭页面、定时任务结束/失败以及控制桥断线或退出都不会自动发送 `stop` 或切到 passive，避免站立时突然失去支撑；只有显式 `stop` 才发送阻尼指令。该例外需要平台与控制桥同时遵守。
 - 控制桥要求：只订阅 `.../control`，验签后按 `expires_at` 丢弃过期指令；`move` 必须带看门狗，超过 800 ms 没有新指令就停；`stop` 最高优先级；不要把这部分逻辑塞进只读遥测节点。
 
 ### 定时任务（平台侧）
 
 定时任务在控制台能力之上做时间编排：机器人页面右上角「定时任务」打开编辑器，群控弹窗和单机控制台里也能带着当前品牌/型号/机器人直接进入。动作库来自后端 `GET /api/v1/schedules/catalog`，只包含 `backend/app/control/capabilities.py` 白名单里的状态和动作，可以拖动排序、给每一步加收尾等待，并设置重复次数和轮次间隔。任务用开关控制：打开立即执行，关闭立即停止并释放租约；保存编排本身不会启动任务。运行中会显示本轮剩余时间、已用/预计时长和时间进度条，无限循环每轮结束自动重置。
 
-- 单机模式只选一台机器人，执行期间建立控制租约并心跳，结束、失败或手动停止时释放租约并补发 `stop`。
+- 单机模式只选一台机器人，执行期间建立控制租约并心跳，结束、失败或手动停止时释放租约并补发 `stop`。**众擎 PM01 例外**：结束/失败/手动停止只释放租约，不自动补发 `stop`。
 - 群控模式要求同品牌同型号、最多 32 台，整批预检通过后逐台发布，结束或失败时对已发过指令的机器人补发 `stop`。
 - `repeat_count=0` 表示一直循环到关闭开关；普通任务执行完自动关闭开关，重新打开即可再跑。控制通道未连接时打开开关，任务保持 `pending` 且开关保持打开，通道恢复后自动开始。
 - 接口：`GET /api/v1/schedules/catalog`、`GET/POST /api/v1/schedules`、`GET/PUT/DELETE /api/v1/schedules/{id}`、`POST /api/v1/schedules/{id}/start|stop`。数据模型、K1 舞狮示例和安全限制见 [定时任务（动作编排）](docs/scheduled-tasks.md)。
@@ -107,9 +107,26 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 报文：`schema="zq-001"`（桥端旧写法，平台协议名是 `wondermeet.engineai.v1`，两者都接受，映射在 `schema_aliases`）、`brand="engineai"`、`model="ZQ"`，带 `source_ip`。
 - `state`：`operating_state`、`current_motion_task`、`available_transition_motions`、`battery_percent`、`temperature`、`health_status`、`faults`、`diagnostic_scope`。当前桥还没有接电池话题，电量 / 温度上报 `null`，界面显示为未知。
 - 密钥：平台只认专用 `WONDERMEET_ENGINEAI_BRIDGE_TOKEN`（值只在 `.env`；单机 `WONDERMEET_ENGINEAI_ZQ_BRIDGE_TOKEN` 可覆盖），不再接受高擎模板的旧令牌。机器人上的令牌文件（600 权限）必须写入同一个值，改完重启 ZQ 桥；`.env` 只在后端启动时加载，改完要重启后端。
-- 型号族目前只接入 `ZQ`；`PM01`、`SE01`、`T800` 在品牌目录里可见，但登记后仍显示「品牌接口待接入」，等对应机型的桥接字段核对后再开。
+- 型号族目前已接入 `ZQ` 与 `PM01`（PM01 为三状态能力，桥接代码已完成、待实机联调）；`SE01`、`T800` 在品牌目录里可见，但登记后仍显示「品牌接口待接入」，等对应机型的桥接字段核对后再开。
 - 只读：平台只订阅状态话题，不向 ZQ 发布任何控制 / 运动话题。
 - 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；`ZQ-001` 变为 online，设备详情显示「众擎 ZQ ROS2 → MQTT」。
+
+### 众擎 PM01 接入（三状态）
+
+众擎 PM01 复用 `wondermeet.engineai.v1` 协议族，由本仓库的独立包 `bridge/ros2_ws/src/wondermeet_engineai_mqtt` 提供**只读遥测节点**和**独立控制节点**。平台侧能力、前端状态键与机器人侧桥接代码已经完成并通过离线测试，但**尚未在实机上验证**；在获得明确同意前不要部署控制节点，也不要向机器人发送状态指令。
+
+- 状态映射（平台状态键 → ROS2 `/motion/set_motion_state` 的 `target_motion_name`）：
+
+| 遥控器按键 | 平台状态键 | ROS2 状态 | 含义与注意 |
+|---|---|---|---|
+| LB+Start | `idle` | `idle` | 零力矩，关节去使能，机器人可能失去支撑 |
+| LB+RB | `lock` | `passive` | 阻尼（全局软急停），机器人可能倒下 |
+| LB+A | `stand` | `pd_stand` | 预备站立 / 四肢硬化；必须满足当前状态机的 `available_transition_motions` 白名单（例如当前为 `idle` 时通常只允许先到 `passive`） |
+
+- 平台显示「零力矩 / 阻尼 / 预备站立」三个状态键；PM01 在 `capabilities.py` 中禁用 `move`、`rotate`、动作和群控，前端隐藏移动卡片和定时任务入口。
+- 机器人侧：遥测节点只订阅 `/motion/motion_state`，以 1 Hz 向 `wondermeet/robot/<device_number>/state` 发布签名遥测；控制节点作为独立进程订阅 `.../control`，只接受 `state` 与 `stop`，验签、校验设备号/型号/过期时间/会话与序号，并在执行前核对实时状态白名单。`stop` 映射到 `passive`，始终优先且不要求会话。节点不会自动停用状态，也不会在断线或退出时切到被动阻尼；需要人工通过显式急停或物理遥控器处理。
+- 密钥：平台 `.env` 使用 `WONDERMEET_ENGINEAI_PM01_BRIDGE_TOKEN`（优先）或 `WONDERMEET_ENGINEAI_BRIDGE_TOKEN`；机器人上放在 `~/.config/wondermeet/engineai_bridge_token`（权限 600）。配置文件（设备号、Broker 地址）由使用者维护。
+- 构建与运行命令、安全前提和联调清单见 [众擎 PM01 接入说明](docs/engineai-pm01-bridge.md) 与 [桥包 README](bridge/ros2_ws/src/wondermeet_engineai_mqtt/README.md)。
 
 ### 场馆监控视频（go2rtc + WebRTC）
 

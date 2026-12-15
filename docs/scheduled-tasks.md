@@ -7,7 +7,7 @@
 ## 能力
 
 - 动作和状态全部来自 `backend/app/control/capabilities.py` 的白名单，前端动作库由后端 `/api/v1/schedules/catalog` 下发，不在前端硬编码。
-- 单机：同一时间只服务一台机器人，执行期间建立控制租约并定时心跳；结束、失败、手动停止都会释放租约并发送 `stop`。
+- 单机：同一时间只服务一台机器人，执行期间建立控制租约并定时心跳；结束、失败、手动停止都会释放租约并发送 `stop`。**众擎 PM01 例外**：只释放租约，不自动发送 `stop`（避免站立时切到阻尼失去支撑）。
 - 群控：同一品牌、同一型号、最多 32 台；整批预检通过才逐台发布，`session_id` 以 `group-` 开头。定时群控同样会在结束或失败时对已发过指令的机器人补发 `stop`。
 - 编排：步骤可混排「状态切换」「动作」「等待」。动作节点使用白名单里的**预计动作时长**（如 K1 舞狮表演 2 实测约 40 秒、默认等待 42 秒）作为默认等待，保证舞蹈/表演跳完再发下一步；可以往上加，不能低于预计时长。状态节点默认 2 秒收尾等待，可调 0–3600 秒。整轮结束后可再等 `loop_delay_seconds` 进入下一轮。
 - 循环：`repeat_count=1` 跑一次；`N` 跑 N 轮；`0` 一直循环，直到关闭开关。任务跑完或失败后开关自动关闭，避免第二天意外重跑；要再跑一次时重新打开开关即可。
@@ -37,7 +37,7 @@
 }
 ```
 
-- `state`：`stand`、`unlock`、`lock`、`crouch`；Booster K1 另有 `soccer`、`lion`（足球 / 舞狮模式）。
+- `state`：`stand`、`unlock`、`lock`、`crouch`；Booster K1 另有 `soccer`、`lion`（足球 / 舞狮模式）；众擎 PM01 只支持 `idle`、`lock`、`stand`（零力矩 / 阻尼 / 预备站立），没有动作和群控，任务结束/失败/停止不自动发 `stop`。
 - `action`：高擎 `dance-1`；K1 `get-up`、`handshake`、`wave`、`cancel`、`lion-prepare`、`lion-walk`、`lion-show-1`、`lion-show-2`、`kick`、`power-kick`。`kick` / `power-kick` 需要先进入足球模式；舞狮动作需要先进入舞狮模式。
   - 白名单动作可带 `duration`（秒），表示这段自执行动作大概要多久：高擎 `dance-1`≈12；K1 舞狮表演 1/2 实测约 31.3/40.4 秒，默认给 32/42 秒缓冲，舞狮准备≈4、起身≈5、握手/挥手≈2、踢球≈4，`lion-walk` 与 `cancel` 为 0。`/schedules/catalog` 会一并下发，前端把它作为动作节点的默认/最低等待。
   - **没有完成回执**：控制桥只确认指令已收到/开始执行，SDK 也不回报舞蹈何时结束；`duration` 是经验值，不是机器人 ACK。实际动作明显更长时，请在编辑器里把「动作时长」调大。
@@ -52,7 +52,7 @@
 | GET / POST | `/api/v1/schedules` | 任务列表 / 新建任务 |
 | GET / PUT / DELETE | `/api/v1/schedules/{id}` | 详情 / 整体替换 / 删除 |
 | POST | `/api/v1/schedules/{id}/start` | 打开开关并立即执行；通道未连接时保持 `pending` |
-| POST | `/api/v1/schedules/{id}/stop` | 关闭开关：停止当前轮次并停用；单机发 `stop` 并释放租约，群控对已发指令的机器人发 `stop` |
+| POST | `/api/v1/schedules/{id}/stop` | 关闭开关：停止当前轮次并停用；单机发 `stop` 并释放租约（众擎 PM01 例外，只释放租约），群控对已发指令的机器人发 `stop` |
 
 列表和详情中的 `runtime` 是内存态，不落库：`status`（`pending`、`running`、`stopping`、`done`、`stopped`、`failed`、`disabled`）、当前轮次/步骤、`current_step`、`finished_at` 和最近 100 条 `logs`。运行中还会返回本轮计时：`cycle_seconds`（按步骤等待与轮次间隔估算的一轮时长）、`cycle_started_at`、`cycle_elapsed_seconds`、`cycle_remaining_seconds` 和 `total_elapsed_seconds`；无限循环每进入下一轮会重置 `cycle_started_at`，前端据此显示「本轮剩余」倒计时与时间进度条。重启平台后，历史日志和 `last_*` 字段仍保留；开关保持打开的任务会在控制通道就绪后重新开始。
 

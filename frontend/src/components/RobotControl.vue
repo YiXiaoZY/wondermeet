@@ -20,6 +20,7 @@ let expiresAt=0,moveTimer:ReturnType<typeof setInterval>|undefined,heartbeatTime
 let moveInFlight=false,stopQueued=false,stopInFlight=false,lastSentDirection:Direction|null=null
 
 const capabilities=computed(()=>status.value?.capabilities??null)
+const canMove=computed(()=>capabilities.value?.move===true)
 const states=computed(()=>status.value?.capabilities?.states||[])
 const actions=computed(()=>status.value?.capabilities?.actions??[])
 // Actions are grouped by the robot mode they need: K1 can only get up while
@@ -58,16 +59,25 @@ const headline=computed(()=>{
   if(!status.value?.enabled)return '暂不可用'
   return status.value.online?'可以接管':'机器人离线'
 })
-const detail=computed(()=>session.value?`${session.value.operator} · 松开按键即停止`:otherSession.value?`${otherSession.value.operator} · 剩余 ${otherSession.value.remaining_seconds} 秒`:status.value?.reason||'控制通道已就绪')
+const detail=computed(()=>session.value?`${session.value.operator} · ${canMove.value?'松开按键即停止':'仅状态控制'}`:otherSession.value?`${otherSession.value.operator} · 剩余 ${otherSession.value.remaining_seconds} 秒`:status.value?.reason||'控制通道已就绪')
 const stateClass=computed(()=>session.value?(status.value?.enabled?'is-live':'is-blocked'):status.value?.enabled?(status.value.online?'is-ready':'is-blocked'):'is-blocked')
-const moveBusy=computed(()=>!session.value||!status.value?.enabled)
+const moveBusy=computed(()=>!canMove.value||!session.value||!status.value?.enabled)
 
 const directionLabels:Record<Direction,string>={forward:'前进',backward:'后退',left:'左移',right:'右移',turn_left:'左转',turn_right:'右转'}
 const stateLabels:Record<RobotState,string>={stand:'站立',unlock:'解锁',lock:'锁定',crouch:'蹲下',soccer:'足球模式',lion:'舞狮模式',idle:'零力矩状态',boxing:'拳击模式'}
 // 图标跟着状态走：后端决定有哪些状态和顺序，这里只负责画。
 const stateIcons:Record<string,Component>={stand:PersonStanding,unlock:Unlock,lock:Lock,crouch:ArrowDown,soccer:Goal,lion:Sparkles,idle:ArrowDown,boxing:Gamepad2}
 const motionLabels:Record<string,string>={idle:'零力矩状态',passive:'阻尼状态',pd_stand:'站立保持',rl_basic:'自然步态',rl_mimic_boxing:'拳击模式'}
-const currentMotion=computed(()=>props.robot.brand==='engineai'?(motionLabels[status.value?.current_motion_task||'']||status.value?.current_motion_task||'未知'):null)
+// 原厂 motion task 名与平台状态键不完全相同；优先使用后端按型号下发的状态标签，
+// 这样 PM01 的 pd_stand 能显示为“预备站立”，而 ZQ 仍保持原有文案。
+const motionToState:Record<string,string>={idle:'idle',passive:'lock',pd_stand:'stand',rl_basic:'unlock',rl_mimic_boxing:'boxing'}
+const currentMotion=computed(()=>{
+  if(props.robot.brand!=='engineai')return null
+  const task=status.value?.current_motion_task||''
+  if(!task)return '未知'
+  const state=motionToState[task]
+  return (state&&capabilities.value?.state_labels?.[state])||motionLabels[task]||task
+})
 const keyMap:Record<string,Direction>={w:'forward',s:'backward',a:'left',d:'right',q:'turn_left',e:'turn_right'}
 
 function operatorName(){return (localStorage.getItem('wm-user')||'本机操作员').trim().slice(0,32)}
@@ -136,7 +146,7 @@ async function takeover(){
     session.value=result
     if(status.value)status.value={...status.value,session:{operator:result.operator,expires_at:result.expires_at,remaining_seconds:result.remaining_seconds}}
     startLease(result)
-    hint.value='接管成功：按住 W/A/S/D 移动，Q/E 转向'
+    hint.value=canMove.value?'接管成功：按住 W/A/S/D 移动，Q/E 转向':'接管成功：请使用状态按钮操作'
   }catch(e){
     error.value=errorText(e)
     await reloadStatus()
@@ -161,7 +171,7 @@ function failCommand(value:unknown){
 }
 
 async function sendMove(direction:Direction){
-  if(!session.value||moveInFlight)return
+  if(!canMove.value||!session.value||moveInFlight)return
   moveInFlight=true
   try{
     await sendCommand('move',{direction})
@@ -197,7 +207,7 @@ function cleanupTimers(){
 }
 
 function press(direction:Direction){
-  if(!session.value||!status.value?.enabled||activeDirection.value===direction)return
+  if(!canMove.value||!session.value||!status.value?.enabled||activeDirection.value===direction)return
   activeDirection.value=direction
   void sendMove(direction)
   if(moveTimer)clearInterval(moveTimer)
@@ -219,7 +229,9 @@ async function sendState(state:string){
   sendingState.value=true;error.value=''
   stopMovement()
   try{
-    await requestStop()
+    // 无移动能力的型号（如 PM01）不要先发 stop：其 stop 会切到阻尼姿态，
+    // 而状态键本身应直接按原厂状态机请求目标姿态。
+    if(canMove.value)await requestStop()
     await sendCommand('state',{state:state as RobotState})
     hint.value=`已发送：${stateLabel(state)}`
   }catch(e){failCommand(e)}
@@ -293,7 +305,7 @@ async function releaseAndClose(){
   stopMovement()
   try{
     if(current){
-      try{await sendCommand('stop')}catch{}
+      if(canMove.value){try{await sendCommand('stop')}catch{}}
       await api(`/robots/${props.robot.id}/control/release`,{method:'POST',body:JSON.stringify({session_id:current.session_id})})
     }
   }catch{}
@@ -315,7 +327,7 @@ async function scheduleAndClose(){
   busy.value=true
   stopMovement()
   try{
-    try{await sendCommand('stop')}catch{}
+    if(canMove.value){try{await sendCommand('stop')}catch{}}
     await api(`/robots/${props.robot.id}/control/release`,{method:'POST',body:JSON.stringify({session_id:current.session_id})})
   }catch{}
   finally{
@@ -327,7 +339,7 @@ async function scheduleAndClose(){
 }
 
 function onKeyDown(event:KeyboardEvent){
-  if(!session.value||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return
+  if(!canMove.value||!session.value||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return
   const target=event.target as HTMLElement|null
   if(target&&(target.tagName==='INPUT'||target.tagName==='TEXTAREA'||target.tagName==='SELECT'||target.isContentEditable))return
   const direction=keyMap[event.key.toLowerCase()]
@@ -437,7 +449,7 @@ onUnmounted(()=>{
         </div>
 
         <div v-if="!session" class="takeover-bar">
-          <div><strong>开始接管</strong><span>接管后才能操作。所有移动指令只在按住时生效，松开即停。</span></div>
+          <div><strong>开始接管</strong><span>接管后才能操作。{{canMove?'所有移动指令只在按住时生效，松开即停。':'该机型未开放移动控制，请使用状态按钮。'}}</span></div>
           <button class="button primary" :disabled="!canTakeover||busy" @click="takeover">
             <LoaderCircle v-if="busy" class="spinning" :size="17"/><Gamepad2 v-else :size="17"/>
             {{busy?'正在接管':'开始接管'}}
@@ -445,7 +457,7 @@ onUnmounted(()=>{
         </div>
 
         <div class="control-grid">
-          <section class="control-card">
+          <section v-if="canMove" class="control-card">
             <header><Move3d :size="20"/><div><h3>移动</h3><span>默认速度 · 松开即停</span></div></header>
             <div class="dpad">
               <button class="pad up" :class="{'is-active':activeDirection==='forward'}" :disabled="moveBusy" aria-label="前进" @pointerdown.prevent="press('forward')" @pointerup="releaseDirection('forward')" @pointerleave="releaseDirection('forward')" @pointercancel="releaseDirection('forward')"><ArrowUp :size="24"/><span>W 前进</span></button>

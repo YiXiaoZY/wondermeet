@@ -1,0 +1,17 @@
+# 遥测桥只读：只订阅 /motion/motion_state、/hardware/power_info、/hardware/motor_debug，
+# 不发布任何 ROS 话题。电量/温度话题留空表示不采集。
+# device_number 必须与平台上登记的 PM01 设备编号完全一致。
+pm01_telemetry_node:
+  ros__parameters:
+    device_number: "PM01-001"
+    model: "PM01"
+    mqtt_host: "127.0.0.1"
+    mqtt_port: 1883
+    topic_prefix: "wondermeet/robot"
+    motion_state_topic: "/motion/motion_state"
+    power_info_topic: "/hardware/power_info"
+    motor_debug_topic: "/hardware/motor_debug"
+    telemetry_period: 1.0
+    state_timeout: 2.0
+    token_file: "~/.config/wondermeet/engineai_bridge_token"
+    source_ip: ""

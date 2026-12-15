@@ -1,0 +1,13 @@
+# 独立控制桥：只接受 state/stop。stop 映射到 passive（阻尼），不会自动执行。
+# 独立于遥测桥部署；运行前必须完成 docs/PM01 接入说明中的安全确认。
+pm01_control_node:
+  ros__parameters:
+    device_number: "PM01-001"
+    model: "PM01"
+    mqtt_host: "127.0.0.1"
+    mqtt_port: 1883
+    topic_prefix: "wondermeet/robot"
+    motion_state_topic: "/motion/motion_state"
+    set_motion_state_topic: "/motion/set_motion_state"
+    state_timeout: 2.0
+    token_file: "~/.config/wondermeet/engineai_bridge_token"

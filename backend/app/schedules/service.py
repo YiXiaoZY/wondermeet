@@ -490,6 +490,7 @@ class ScheduleService:
 
     def _cleanup(self, row: dict, robot_ids: list[str], session_id: str | None,
                  runtime: ScheduleRuntime):
+        can_move = bool(capabilities_for(row['brand'], row['model']).get('move'))
         if session_id is not None:
             try:
                 self.control.release(robot_ids[0], session_id)
@@ -497,6 +498,9 @@ class ScheduleService:
             except Exception as exc:
                 detail = getattr(exc, 'detail', str(exc))
                 self._log(runtime, 'warning', f'释放接管失败：{detail}')
+                if not can_move:
+                    self._log(runtime, 'warning', '该机型不执行松手/结束自动阻尼，请人工确认姿态')
+                    return
                 try:
                     self.control.stop(robot_ids[0])
                 except Exception as stop_exc:
@@ -509,6 +513,11 @@ class ScheduleService:
         if not runtime.commanded:
             # Never publish a stop for a task that failed before it controlled
             # anything: another operator may still hold the robot.
+            return
+        if not can_move:
+            # PM01 has no move capability: state commands are postures, not
+            # velocity commands. A schedule ending must not silently damp a
+            # standing robot; only an explicit stop may switch it to passive.
             return
         for robot_id in robot_ids:
             try:

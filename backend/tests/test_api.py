@@ -213,7 +213,7 @@ def test_six_brand_catalog_and_registration(client):
         assert result.json()['model'] == model
         if brand['id'] == 'unitree' and model == 'G1':
             assert result.json()['adapter_supported'] is True
-        elif brand['id'] in ('hightorque', 'agibot', 'future_dynamics', 'booster'):
+        elif brand['id'] in ('hightorque', 'agibot', 'future_dynamics', 'booster', 'engineai'):
             assert result.json()['adapter_supported'] is True
         else:
             assert result.json()['adapter_supported'] is False
@@ -780,8 +780,10 @@ def test_engineai_zq_dedicated_token_ingests(client_factory, credentials_factory
 
         # 平台标准协议名与桥端旧写法同属一个型号族
         assert schema_for('engineai', 'ZQ') == 'wondermeet.engineai.v1'
-        assert schema_for('engineai', 'PM01') is None
+        # PM01 首期只开放 idle/lock/stand 状态，但遥测协议与 ZQ 共用
+        assert schema_for('engineai', 'PM01') == 'wondermeet.engineai.v1'
         assert credentials.token_for('engineai', 'ZQ') == 'engineai-token'
+        assert credentials.token_for('engineai', 'PM01') == 'engineai-token'
         assert ingest_mqtt(
             client, topic,
             signed_mqtt(body(schema='wondermeet.engineai.v1'), 'engineai-token'),

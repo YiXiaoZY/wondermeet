@@ -15,6 +15,7 @@ TOKEN = 'booster-token'
 NUMBER = 'K1-001'
 SECOND_NUMBER = 'K1-002'
 HIGHTORQUE_TOKEN = 'hightorque-token'
+ENGINEAI_TOKEN = 'engineai-token'
 
 
 class FakePublisher:
@@ -86,6 +87,38 @@ def make_hightorque(client, number='HQ-001', model='Mini Hi'):
     return response.json()
 
 
+def ingest_engineai(client, number='PM01-001', task='idle', available=None):
+    body = {
+        'schema': 'wondermeet.engineai.v1',
+        'brand': 'engineai',
+        'model': 'PM01',
+        'device_number': number,
+        'state': {
+            'observed_at': datetime.now(timezone.utc).isoformat(),
+            'operating_state': task,
+            'current_motion_task': task,
+            'available_transition_motions': list(available or ['passive']),
+            'health_status': 'normal',
+        },
+    }
+    client.app.state.mqtt_ingest(
+        f'wondermeet/robot/{number}/state', signed(body, ENGINEAI_TOKEN)
+    )
+
+
+def make_engineai(client, number='PM01-001'):
+    response = client.post('/api/v1/robots', json={
+        'number': number,
+        'name': '众擎 PM01 测试机',
+        'brand': 'engineai',
+        'model': 'PM01',
+        'ip': '192.168.160.109',
+        'zone': '测试区',
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 def payload(robot_ids, steps, *, mode='single', enabled=False, repeat_count=1,
             loop_delay_seconds=0, brand='booster', model='K1', name='测试编排'):
     return {
@@ -132,6 +165,7 @@ def client(tmp_path, publisher):
         bridge_env={
             'WONDERMEET_BOOSTER_BRIDGE_TOKEN': TOKEN,
             'WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN': HIGHTORQUE_TOKEN,
+            'WONDERMEET_ENGINEAI_BRIDGE_TOKEN': ENGINEAI_TOKEN,
         },
     )
     with TestClient(create_app(configured, control_publisher=publisher)) as test_client:
@@ -423,3 +457,26 @@ def test_creating_a_schedule_requires_control_to_be_enabled(tmp_path):
         ))
     assert response.status_code == 503
     assert '控制功能未开启' in response.json()['detail']
+
+
+def test_pm01_schedule_end_does_not_auto_damp(client, publisher):
+    robot = make_engineai(client)
+    ingest_engineai(client, task='idle', available=['passive'])
+    schedule = create_schedule(client, payload(
+        [robot['id']],
+        [{'type': 'state', 'state': 'lock'}],
+        brand='engineai',
+        model='PM01',
+        name='PM01 阻尼',
+    ))
+    started = client.post(f"/api/v1/schedules/{schedule['id']}/start")
+    assert started.status_code == 200, started.text
+    done = wait_for(client, schedule['id'])
+    assert done['status'] == 'done', done
+
+    commands = [
+        decode(envelope, ENGINEAI_TOKEN)['command']
+        for _, envelope in publisher.messages
+    ]
+    assert [item['action'] for item in commands] == ['state']
+    assert commands[0]['state'] == 'lock'

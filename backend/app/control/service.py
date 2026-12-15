@@ -417,6 +417,7 @@ class ControlService:
     def release(self, robot_id: str, session_id: str) -> None:
         robot = self.store.get(robot_id)
         self._require_available()
+        capabilities = capabilities_for(robot['brand'], robot['model'])
         with self.lock:
             session, expired = self._session_locked(robot_id, session_id)
             if expired is not None:
@@ -424,6 +425,11 @@ class ControlService:
                 raise ControlError(409, '接管已过期，请重新接管')
             self.sessions.pop(robot_id, None)
             session.sequence += 1
+            # 只支持离散状态、没有移动能力的型号（如 PM01），stop 会被映射为
+            # 阻尼姿态。释放控制时不能因此改变机器人当前姿态，否则站立的机器人
+            # 会突然失去支撑；显式急停仍然可以发送 stop。
+            if not capabilities or not capabilities.get('move'):
+                return
             try:
                 self._publish(robot, session.id, session.sequence, 'stop')
             except ControlError as exc:
@@ -553,6 +559,11 @@ class ControlService:
     def _publish_stop_safely(self, session: ControlSession):
         try:
             robot = self.store.get(session.robot_id)
+            capabilities = capabilities_for(robot['brand'], robot['model'])
+            # 没有移动能力的型号不因租约到期/断线自动下发 stop：这类型号的
+            # stop 是阻尼姿态切换，自动补发可能让处于站立保持的机器人跌坐。
+            if not capabilities or not capabilities.get('move'):
+                return
             self._publish(robot, session.id, session.sequence + 1, 'stop')
         except Exception as exc:
             detail = getattr(exc, 'detail', str(exc))

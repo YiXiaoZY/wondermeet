@@ -75,11 +75,30 @@ ENGINEAI_ACTION_SPECS = tuple(
     for number in range(1, 5)
 )
 
+# PM01 首期只开放图像中核对过的三键状态，映射到原厂 /motion/set_motion_state：
+# LB+Start -> idle、LB+RB -> passive、LB+A -> pd_stand。移动、解锁、拳击和
+# 组合拳需要现场重新确认，先不向操作员展示，也不允许后端下发。
+ENGINEAI_PM01_STATES = ('idle', 'lock', 'stand')
+ENGINEAI_PM01_STATE_LABELS = {
+    'idle': '零力矩状态', 'lock': '阻尼状态', 'stand': '预备站立',
+}
+ENGINEAI_PM01_STATE_KEYS = {
+    'idle': 'LB + Start', 'lock': 'LB + RB', 'stand': 'LB + A',
+}
+
+# 型号级覆盖：同一品牌的不同机型控制能力可能差很多，不能只靠品牌级白名单。
 # Mini Pi 的镜像里没有 ~/action_library 与 ~/audio，机器人控制桥只接受
-# move / state / stop；平台按型号把动作白名单收窄，避免给操作员一个必然失败的
-# “跳舞1”按钮。Mini Hi 及以上型号仍按品牌白名单提供动作。
-_MODEL_ACTIONS = {
-    ('hightorque', 'mini pi'): (),
+# move / state / stop；Mini Hi 及以上型号仍按品牌白名单提供动作。
+_MODEL_CAPABILITIES = {
+    ('hightorque', 'mini pi'): {'actions': ()},
+    ('engineai', 'pm01'): {
+        'move': False,
+        'rotate': False,
+        'states': ENGINEAI_PM01_STATES,
+        'state_labels': ENGINEAI_PM01_STATE_LABELS,
+        'state_keys': ENGINEAI_PM01_STATE_KEYS,
+        'actions': (),
+    },
 }
 
 _CONTROL_ADAPTERS = {
@@ -164,9 +183,14 @@ def capabilities_for(brand, model):
     if not adapter_supported(brand, model):
         return None
     capabilities = brand_capabilities(brand)
-    actions = _MODEL_ACTIONS.get((brand, model_key(model)))
-    if actions is not None:
-        capabilities['actions'] = [dict(item) for item in actions]
+    overrides = _MODEL_CAPABILITIES.get((brand, model_key(model)), {})
+    for key, value in overrides.items():
+        if key in ('states', 'actions'):
+            capabilities[key] = [dict(item) if isinstance(item, dict) else item for item in value]
+        elif key in ('state_labels', 'state_keys'):
+            capabilities[key] = dict(value)
+        else:
+            capabilities[key] = value
     return capabilities
 
 

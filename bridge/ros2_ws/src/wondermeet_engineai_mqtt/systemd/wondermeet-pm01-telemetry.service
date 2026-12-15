@@ -1,0 +1,24 @@
+# PM01 只读遥测桥：开机自启、异常退出后自动重启。只运行遥测节点，不含控制。
+# 由 scripts/install_pm01_telemetry_service.sh 安装，@USER@/@PKG_DIR@ 在安装时替换。
+[Unit]
+Description=WonderMeet PM01 read-only telemetry bridge (ROS 2 -> MQTT)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+Environment=HOME=@HOME@
+WorkingDirectory=@PKG_DIR@
+ExecStart=@PKG_DIR@/scripts/run_pm01_telemetry.sh
+KillSignal=SIGINT
+# 只给 ros2 launch 发 SIGINT，由它转发给节点，避免节点重复收到信号。
+KillMode=mixed
+TimeoutStopSec=15
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
