@@ -214,3 +214,31 @@ def test_rejects_invalid_session_or_sequence(session, sequence):
             make_control(session=session, seq=sequence), TOKEN,
             expected_device_number=DEVICE, now=NOW, received_at=NOW,
         )
+
+
+def test_state_accepted_when_robot_clock_runs_minutes_fast():
+    # PM01 系统时间跟随运动控制板，实测比平台快约 7 分钟。
+    robot_now = NOW + timedelta(seconds=434)
+    command = decode_control(
+        make_control(), TOKEN, expected_device_number=DEVICE,
+        now=robot_now, received_at=robot_now,
+    )
+    assert command.state == 'stand'
+
+
+def test_state_ttl_counts_from_local_receipt():
+    received = NOW + timedelta(seconds=434)
+    with pytest.raises(ExpiredCommand):
+        decode_control(
+            make_control(), TOKEN, expected_device_number=DEVICE,
+            now=received + timedelta(seconds=21), received_at=received,
+        )
+
+
+def test_state_rejected_when_clock_skew_exceeds_limit():
+    robot_now = NOW + timedelta(seconds=901)
+    with pytest.raises(ExpiredCommand):
+        decode_control(
+            make_control(), TOKEN, expected_device_number=DEVICE,
+            now=robot_now, received_at=robot_now,
+        )

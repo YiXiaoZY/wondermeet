@@ -30,6 +30,8 @@ STATE_TARGETS = {
 }
 STOP_TARGET = 'passive'
 STATE_TTL_SECONDS = 30.0
+# PM01 开机后系统时间跟随内部运动控制板，实测比平台快约 7 分钟；平台侧同样容忍 900 s。
+MAX_CLOCK_SKEW_SECONDS = 900.0
 MAX_SESSION_ID_LENGTH = 128
 
 
@@ -156,6 +158,7 @@ def decode_control(
     expected_model: str = SUPPORTED_MODEL,
     now: datetime | None = None,
     received_at: datetime | None = None,
+    max_clock_skew: float = MAX_CLOCK_SKEW_SECONDS,
 ) -> ControlCommand:
     """Verify and validate one control envelope for the local PM01.
 
@@ -225,12 +228,15 @@ def decode_control(
         expires_at = _parse_time(command.get('expires_at'), 'expires_at')
         reference = _as_utc(received_at or now or datetime.now(timezone.utc))
         current = _as_utc(now or reference)
-        # If robot and platform clocks differ, cap the TTL by local receipt
-        # time as recommended by docs/robot-control-channel.md.
-        local_deadline = reference + timedelta(seconds=STATE_TTL_SECONDS)
-        deadline = min(expires_at, local_deadline)
-        if current > deadline:
+        # 机器人与平台时钟可能相差数分钟：有效期按平台给出的时长
+        # （expires_at - issued_at，最多 STATE_TTL_SECONDS）从本机收到时刻起算，
+        # 不拿本机绝对时间比较 expires_at。
+        ttl = min((expires_at - issued_at).total_seconds(), STATE_TTL_SECONDS)
+        if ttl <= 0 or current > reference + timedelta(seconds=ttl):
             raise ExpiredCommand('state 指令已过期')
+        # 绝对时间只做粗检，限制旧报文被重放的窗口（会话内另有序号/签发时间递增检查）。
+        if abs((issued_at - reference).total_seconds()) > max_clock_skew:
+            raise ExpiredCommand('state 指令签发时间与本机时钟相差过大')
 
     return ControlCommand(
         session_id=session_id,
