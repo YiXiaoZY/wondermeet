@@ -93,7 +93,16 @@ sudo bash ~/wondermeet_engineai_mqtt/scripts/install_pm01_telemetry_service.sh
 `journalctl -u wondermeet-pm01-telemetry -f`、`sudo systemctl restart wondermeet-pm01-telemetry`。
 更新代码后重新 `colcon build` 再 restart 即可。
 
-控制节点（**必须先获得明确许可，并完成现场安全确认**）：
+控制节点开机自启（已实机联调；与遥测服务独立，退出/重启不会发布任何运动状态）：
+
+```bash
+sudo bash ~/wondermeet_engineai_mqtt/scripts/install_pm01_control_service.sh
+```
+
+安装 `wondermeet-pm01-control` 服务，参数文件默认 `~/.config/wondermeet/pm01_control.yaml`；
+临时关闭控制用 `sudo systemctl stop wondermeet-pm01-control`，取消自启再加 `disable`。
+
+手动运行控制节点（**必须先获得明确许可，并完成现场安全确认**）：
 
 ```bash
 ros2 launch wondermeet_engineai_mqtt pm01_control.launch.py

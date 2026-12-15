@@ -1,0 +1,25 @@
+# PM01 独立控制桥：开机自启、异常退出后自动重启。只订阅 .../control，与遥测桥分开运行。
+# 安全：节点退出/重启/断线都不发布任何运动状态（不会自动切阻尼），只有显式 stop 才映射 passive。
+# 由 scripts/install_pm01_control_service.sh 安装，@USER@/@PKG_DIR@ 在安装时替换。
+[Unit]
+Description=WonderMeet PM01 control bridge (MQTT control -> ROS 2 motion state)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+Environment=HOME=@HOME@
+WorkingDirectory=@PKG_DIR@
+ExecStart=@PKG_DIR@/scripts/run_pm01_control.sh
+KillSignal=SIGINT
+# 只给 ros2 launch 发 SIGINT，由它转发给节点，避免节点重复收到信号。
+KillMode=mixed
+TimeoutStopSec=15
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

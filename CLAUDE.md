@@ -18,7 +18,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `docs/` — 控制通道、定时任务、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
 - `bridge/ros2_ws/src/wondermeet_g1_mqtt/` — 宇树 G1 发送节点 + 平台端 `mqtt_receiver_node`。
 - `bridge/ros2_ws/src/wondermeet_booster_mqtt/` — Booster K1 发送节点（只在机器人上编译，依赖厂商 `booster_interface`）。
-- `bridge/ros2_ws/src/wondermeet_engineai_mqtt/` — 众擎 PM01 只读遥测节点 + 独立控制节点（Python，三状态；控制桥尚待实机联调）。
+- `bridge/ros2_ws/src/wondermeet_engineai_mqtt/` — 众擎 PM01 只读遥测节点 + 独立控制节点（Python，三状态；2026-12-15 已实机联调，遥测与控制均为机器人上的 systemd 开机自启服务）。
 - `bridge/ros2_ws/src/unitree_hg/` — 宇树消息覆盖包。
 - `bridge/ros1_ws/` — 高擎 Mini Hi/Pi 的 ROS1 Python 桥。
 - `scripts/` — 诊断、测试遥测发布、Mosquitto 配置脚本。`work/` 是临时工作目录，非产品代码。

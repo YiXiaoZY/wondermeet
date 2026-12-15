@@ -1,6 +1,6 @@
 # 众擎 PM01 接入说明（三状态）
 
-状态：平台侧、前端与机器人侧桥接代码已完成并通过离线测试；**尚未在真实 PM01 上联调，也未部署到机器人**。在获得机器人负责人明确同意前，不得启动控制节点或发布状态指令。
+状态：2026-12-15 已在真实 PM01（设备号 `PM01-001`）上完成联调，`idle`/`lock`/`stand` 三态均可从 web 控制台正常切换。机器人上包位于 `~/wondermeet_engineai_mqtt`，遥测与控制分别以 `wondermeet-pm01-telemetry`、`wondermeet-pm01-control` 两个 systemd 服务开机自启。
 
 ## 1. 范围与状态映射
 
@@ -62,7 +62,7 @@ pm01_telemetry_node ◄── 只读 /motion/motion_state
 
 - 只订阅平台 `.../control` 话题；只接受 `state` 与 `stop`，拒绝 `move`、`action` 以及未知字段组合。
 - 校验顺序：HMAC-SHA256 原始载荷签名 → schema → 品牌/型号/设备号 → 会话/序号/过期时间 → 目标状态是否在当前帧或 `available_transition_motions` 中。
-- `state` 的机器人侧有效期不超过 30 秒，并额外受平台报文 `expires_at` 限制。
+- `state` 的有效期从机器人**收到指令**时开始计，取 `expires_at - issued_at` 与 30 秒中的较小值；`issued_at` 与本机时钟相差超过 900 秒直接拒收。这样 PM01 开机被 `system_monitor` 按运动板对时（时钟约快 7 分钟）时指令仍可用。
 - `stop` 映射为 `passive`，始终优先处理，不要求会话、序号或未过期的 `expires_at`；同一会话的 `stop` 会推进序号，防止旧指令在之后被重复执行。
 - 执行后不会自动恢复、不会自动重试其他状态。
 - MQTT 断线、节点退出、平台释放接管、租约到期、定时任务结束均**不会**自动切到阻尼；需要人工用遥控器或控制台显式急停处理。
@@ -76,7 +76,7 @@ pm01_telemetry_node ◄── 只读 /motion/motion_state
 
 ## 4. 构建、部署与运行
 
-以下操作尚未在真实机器人上执行。实际部署前需由负责人确认路径、设备号和 Broker，并遵守机器人上既有服务的约定。
+机器人上只放桥接包本身（`~/wondermeet_engineai_mqtt`，在该目录内 `colcon build`），不放平台源码。设备号、Broker 写在用户维护的 `~/.config/wondermeet/pm01_telemetry.yaml`、`pm01_control.yaml`，改动前先确认。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -99,6 +99,18 @@ ros2 launch wondermeet_engineai_mqtt pm01_telemetry.launch.py
 ros2 launch wondermeet_engineai_mqtt pm01_control.launch.py
 ```
 
+开机自启（实机已安装）：
+
+```bash
+sudo bash ~/wondermeet_engineai_mqtt/scripts/install_pm01_telemetry_service.sh
+sudo bash ~/wondermeet_engineai_mqtt/scripts/install_pm01_control_service.sh
+systemctl status wondermeet-pm01-telemetry wondermeet-pm01-control
+journalctl -u wondermeet-pm01-control -f
+```
+
+两个服务互相独立，异常退出 5 s 后自动重启。控制服务停止、重启或断线都不会发布任何运动状态；
+需要临时关闭控制时 `sudo systemctl stop wondermeet-pm01-control`（`disable` 取消自启），遥测不受影响。
+
 参数说明、令牌读取顺序和离线测试命令见 [桥包 README](../bridge/ros2_ws/src/wondermeet_engineai_mqtt/README.md)。
 
 ## 5. 上线前确认与验收
@@ -113,6 +125,6 @@ ros2 launch wondermeet_engineai_mqtt pm01_control.launch.py
 
 - 仅支持三状态；无移动、动作、群控和定时任务。
 - 没有执行 ACK，平台以遥测状态为准；状态刚切换时界面可能短暂滞后于机器人实际状态，不能在切换过程中重复点击多个目标。
-- 映射来自官方 Native SDK 参考配置与用户确认，尚未在本机固件上实测；接线前必须在获准的实机联调中验证。
+- 三态映射已在本机固件上实测通过（2026-12-15）；其他转换（如 `joint_bridge`、`pd_sitground`）未登记，平台不会下发。
 - 机器人桥、平台和 MQTT Broker 之间的网络延迟、QoS 1 重投递等仍需要现场验证；桥端按会话/序号去重。
 - 当前仓库的通用控制文档和验收用例仍以 Hightorque/Booster 为主，PM01 的差异以本文及 [桥包 README](../bridge/ros2_ws/src/wondermeet_engineai_mqtt/README.md) 为准。
