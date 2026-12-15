@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 ENGINEAI_MOTIONS = {
     'idle': 'idle', 'lock': 'passive', 'stand': 'pd_stand',
     'unlock': 'rl_basic', 'boxing': 'rl_mimic_boxing',
+    'amp': 'rl_amp', 'terrain': 'rl_terrain', 'balance': 'lower_body_balance',
 }
 
 

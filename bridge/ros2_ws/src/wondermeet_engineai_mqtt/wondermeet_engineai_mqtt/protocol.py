@@ -27,6 +27,9 @@ STATE_TARGETS = {
     'idle': 'idle',
     'lock': 'passive',
     'stand': 'pd_stand',
+    'amp': 'rl_amp',                    # LB+X 机械步态
+    'terrain': 'rl_terrain',            # LB+Y 地形（全地形）行走
+    'balance': 'lower_body_balance',    # LB+↓ 下肢平衡步态
 }
 STOP_TARGET = 'passive'
 STATE_TTL_SECONDS = 30.0

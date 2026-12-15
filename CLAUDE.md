@@ -18,7 +18,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `docs/` — 控制通道、定时任务、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
 - `bridge/ros2_ws/src/wondermeet_g1_mqtt/` — 宇树 G1 发送节点 + 平台端 `mqtt_receiver_node`。
 - `bridge/ros2_ws/src/wondermeet_booster_mqtt/` — Booster K1 发送节点（只在机器人上编译，依赖厂商 `booster_interface`）。
-- `bridge/ros2_ws/src/wondermeet_engineai_mqtt/` — 众擎 PM01 只读遥测节点 + 独立控制节点（Python，三状态；2026-12-15 已实机联调，遥测与控制均为机器人上的 systemd 开机自启服务）。
+- `bridge/ros2_ws/src/wondermeet_engineai_mqtt/` — 众擎 PM01 只读遥测节点 + 独立控制节点（Python，只有状态切换；2026-12-15 已实机联调，遥测与控制均为机器人上的 systemd 开机自启服务）。
 - `bridge/ros2_ws/src/unitree_hg/` — 宇树消息覆盖包。
 - `bridge/ros1_ws/` — 高擎 Mini Hi/Pi 的 ROS1 Python 桥。
 - `scripts/` — 诊断、测试遥测发布、Mosquitto 配置脚本。`work/` 是临时工作目录，非产品代码。
@@ -61,17 +61,17 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
 ## 控制协议（平台 → 机器人）
 
 控制功能默认开启，`.env` 设 `WONDERMEET_CONTROL_ENABLED=0` 可关闭；单机租约默认 15 s，可用
-`WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。当前给高擎 Mini Hi/Pi、Booster K1 与众擎 PM01 登记了控制能力；PM01 只有 `idle/lock/stand` 三态（映射到 ROS `idle/passive/pd_stand`），不支持移动、动作和群控。
+`WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。当前给高擎 Mini Hi/Pi、Booster K1 与众擎 PM01 登记了控制能力；PM01 只有状态切换：`idle/lock/stand/amp/terrain/balance`（映射到 ROS `idle/passive/pd_stand/rl_amp/rl_terrain/lower_body_balance`，对应手柄 LB+Start/RB/A/X/Y/↓），不支持移动、动作和群控。
 
 - HTTP：`GET /api/v1/robots/{id}/control`，`POST .../control/takeover`、`/heartbeat`、`/commands`、`/stop`、`/release`。群控：`GET /api/v1/control/group?brand=hightorque`、`POST /api/v1/control/group/commands`。
 - 控制话题 `wondermeet/robot/<device_number>/control`，QoS 1、不保留；外层信封与遥测相同，内层 `schema=wondermeet.control.v1`，`command` 含 `session_id`、`sequence`、`action`（`move|state|stop|action`）、`issued_at`、`expires_at` 及 `direction|state|action_id`。
 - TTL：move 0.8 s、state 30 s、stop 5 s、action 10 s；`stop` 优先。状态为 `stand/unlock/lock/crouch`
-  （K1 另有 `soccer`、`lion`；PM01 只有 `idle/lock/stand`），动作白名单在 `backend/app/control/capabilities.py`：高擎 `dance-1/跳舞1`；
+  （K1 另有 `soccer`、`lion`；PM01 为 `idle/lock/stand/amp/terrain/balance`），动作白名单在 `backend/app/control/capabilities.py`：高擎 `dance-1/跳舞1`；
   K1 `get-up/handshake/wave/cancel/lion-prepare/lion-walk/lion-show-1/lion-show-2/kick/power-kick`，
   其中 `kick/power-kick` 只在足球模式下可用，舞狮四步在控制台单独分组（先准备，再行走/表演）。
 - 单机接管单会话、带心跳；群控不建租约，一次预检全部通过后逐台发布，`session_id` 以 `group-` 开头，结果只表示平台已发布，不代表机器人已执行。群控对高擎与 Booster K1 开放（名单是 `backend/app/control/capabilities.py` 的 `GROUP_BRANDS`，新增品牌要显式登记），支持统一状态（K1 为阻尼/准备/行走/足球/舞狮模式，`state_labels` 由后端下发）、动作白名单和左转/右转；左转/右转按住发 `move`、松开发 `stop`，不需要二次确认，前后左右运动仍只在单机控制台。
 - 定时任务：`GET /api/v1/schedules/catalog`、`GET/POST /api/v1/schedules`、`GET/PUT/DELETE /api/v1/schedules/{id}`、`POST .../start|stop`。任务用开关控制，打开立即执行、关闭立即停止；动作/状态从 `capabilities.py` 白名单下发；单机建租约并心跳，群控复用 `group-<token>` 会话；结束/失败/手动停止都会补发 `stop`（众擎 PM01 例外：只释放租约，不自动补发 `stop`），任务完成后开关自动关闭。控制通道未连接时打开开关保持 `pending`，通道恢复后自动开始，不消耗轮次。动作可带预计 `duration`，定时任务据此等待舞蹈/表演跳完；平台没有完成回执，`duration` 是经验值。细节见 `docs/scheduled-tasks.md`。
-- 机器人侧必须由独立控制桥订阅 `.../control`、验签并执行；`bridge/ros1_ws` 仍是只读遥测桥，不包含控制订阅。接口细节见 `docs/robot-control-channel.md`，机器人侧动作接入见 `docs/robot-side-action-requirements.md`，众擎 PM01 三态接入见 `docs/engineai-pm01-bridge.md`。
+- 机器人侧必须由独立控制桥订阅 `.../control`、验签并执行；`bridge/ros1_ws` 仍是只读遥测桥，不包含控制订阅。接口细节见 `docs/robot-control-channel.md`，机器人侧动作接入见 `docs/robot-side-action-requirements.md`，众擎 PM01 状态接入见 `docs/engineai-pm01-bridge.md`。
 
 ## 机器人
 

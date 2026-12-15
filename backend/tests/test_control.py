@@ -486,12 +486,14 @@ def test_engineai_pm01_exposes_only_the_three_confirmed_states(client, publisher
     # PM01 首期只开放图像中三键对应的原厂状态，不开放移动、动作和群控。
     assert capabilities['move'] is False
     assert capabilities['rotate'] is False
-    assert capabilities['states'] == ['idle', 'lock', 'stand']
+    assert capabilities['states'] == ['idle', 'lock', 'stand', 'amp', 'terrain', 'balance']
     assert capabilities['state_labels'] == {
         'idle': '零力矩状态', 'lock': '阻尼状态', 'stand': '预备站立',
+        'amp': '机械步态', 'terrain': '地形行走', 'balance': '下肢平衡',
     }
     assert capabilities['state_keys'] == {
         'idle': 'LB + Start', 'lock': 'LB + RB', 'stand': 'LB + A',
+        'amp': 'LB + X', 'terrain': 'LB + Y', 'balance': 'LB + ↓',
     }
     assert capabilities['actions'] == []
     assert status['current_motion_task'] == 'idle'
@@ -507,6 +509,8 @@ def test_engineai_pm01_exposes_only_the_three_confirmed_states(client, publisher
         {'action': 'action', 'action_id': 'boxing-combo-1'},
         {'action': 'state', 'state': 'unlock'},
         {'action': 'state', 'state': 'stand'},
+        {'action': 'state', 'state': 'amp'},
+        {'action': 'state', 'state': 'boxing'},
     ):
         response = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
             'session_id': session_id, **command,
@@ -542,6 +546,24 @@ def test_engineai_pm01_exposes_only_the_three_confirmed_states(client, publisher
     })
     assert stand.status_code == 200, stand.text
     assert decode_engineai(publisher.messages[-1][1])['command']['state'] == 'stand'
+
+    # 站立后原厂列出的步态（LB+X/Y/↓）才可切换；平台按钮值分别为 amp/terrain/balance。
+    ingest_engineai(
+        client, task='pd_stand',
+        available=('passive', 'rl_amp', 'rl_terrain', 'lower_body_balance'),
+    )
+    for state in ('amp', 'terrain', 'balance'):
+        response = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+            'session_id': session_id, 'action': 'state', 'state': state,
+        })
+        assert response.status_code == 200, response.text
+        assert decode_engineai(publisher.messages[-1][1])['command']['state'] == state
+    # 进入步态后 PM01 仍不开放移动。
+    ingest_engineai(client, task='rl_terrain', available=('pd_stand', 'passive'))
+    move = client.post(f"/api/v1/robots/{robot['id']}/control/commands", json={
+        'session_id': session_id, 'action': 'move', 'direction': 'forward',
+    })
+    assert move.status_code == 409
 
 
 def test_engineai_pm01_release_and_expiry_never_auto_damp(client, publisher):

@@ -1,24 +1,27 @@
-# 众擎 PM01 接入说明（三状态）
+# 众擎 PM01 接入说明（状态切换）
 
-状态：2026-12-15 已在真实 PM01（设备号 `PM01-001`）上完成联调，`idle`/`lock`/`stand` 三态均可从 web 控制台正常切换。机器人上包位于 `~/wondermeet_engineai_mqtt`，遥测与控制分别以 `wondermeet-pm01-telemetry`、`wondermeet-pm01-control` 两个 systemd 服务开机自启。
+状态：2026-12-15 已在真实 PM01（设备号 `PM01-001`）上完成联调，`idle`/`lock`/`stand` 三态均可从 web 控制台正常切换；同日新增 LB+X/Y/↓ 三个步态状态（待现场验证）。机器人上包位于 `~/wondermeet_engineai_mqtt`，遥测与控制分别以 `wondermeet-pm01-telemetry`、`wondermeet-pm01-control` 两个 systemd 服务开机自启。
 
 ## 1. 范围与状态映射
 
-PM01 首期只接入实体遥控器的三个状态键，不接入移动、动作、群控和定时任务。平台状态与 ROS 2 状态的对应关系：
+PM01 只接入实体遥控器的状态组合键，不接入移动、动作、群控和定时任务。平台状态与 ROS 2 状态的对应关系：
 
 | 实体遥控器 | 平台状态键 | ROS 2 `target_motion_name` | 界面名称 | 语义 |
 |---|---|---|---|---|
 | `LB+Start` | `idle` | `idle` | 零力矩 | 关节去使能，机器人可能失去支撑 |
 | `LB+RB` | `lock` | `passive` | 阻尼 | 阻尼/全局软急停，机器人可能倒下 |
 | `LB+A` | `stand` | `pd_stand` | 预备站立 | 预备站立（用户图中称“四肢硬化”），受状态机白名单约束 |
+| `LB+X` | `amp` | `rl_amp` | 机械步态 | 机械步态行走；平台不开放移动，只原地保持 |
+| `LB+Y` | `terrain` | `rl_terrain` | 地形行走 | 行走模式（全地形）；平台不开放移动，只原地保持 |
+| `LB+↓` | `balance` | `lower_body_balance` | 下肢平衡 | 下肢平衡步态 |
 
-映射依据：用户现场确认（`LB+RB` 为阻尼、`LB+Start` 为零力矩、`LB+A` 为预备站立）；实体机器人 `/motion/motion_state` 只读观测；以及厂商 Native SDK 的 PM01 遥控器配置（其按键映射同样为 `LB+Start→idle`、`LB+RB→passive`、`LB+A→pd_stand`）。接线前仍应以实机固件的 `MotionState` 与 `available_transition_motions` 为准。
+映射依据：用户现场确认（`LB+RB` 为阻尼、`LB+Start` 为零力矩、`LB+A` 为预备站立、`LB+X` 为机械步态、`LB+Y` 为全地形行走、`LB+↓` 为下肢平衡）；步态的原厂名称取自机器人自带 dashboard 的运动状态表；实体机器人 `/motion/motion_state` 只读观测；以及厂商 Native SDK 的 PM01 遥控器配置（其按键映射同样为 `LB+Start→idle`、`LB+RB→passive`、`LB+A→pd_stand`）。接线前仍应以实机固件的 `MotionState` 与 `available_transition_motions` 为准。
 
 ## 2. 平台行为
 
 - `backend/app/brands/engineai.py` 的 PM01 型号族复用 `wondermeet.engineai.v1`；ZQ 的既有行为保持不变。
-- `backend/app/control/capabilities.py` 中 PM01 仅暴露 `idle`、`lock`、`stand`，禁用 `move`、`rotate`、动作，且不加入群控。
-- 前端 PM01 只显示三个状态键，不显示移动卡片和定时任务入口。
+- `backend/app/control/capabilities.py` 中 PM01 仅暴露上表六个状态，禁用 `move`、`rotate`、动作，且不加入群控。
+- 前端 PM01 只显示上表的状态键，不显示移动卡片和定时任务入口。
 - `backend/app/control/service.py`：
   - `state` 指令经白名单校验后发布到独立控制话题；
   - `stop` 仅由显式急停触发，映射为机器人侧 `passive`；
@@ -123,8 +126,8 @@ journalctl -u wondermeet-pm01-control -f
 
 ## 6. 已知限制
 
-- 仅支持三状态；无移动、动作、群控和定时任务。
+- 仅支持状态切换；无移动、动作、群控和定时任务。
 - 没有执行 ACK，平台以遥测状态为准；状态刚切换时界面可能短暂滞后于机器人实际状态，不能在切换过程中重复点击多个目标。
-- 三态映射已在本机固件上实测通过（2026-12-15）；其他转换（如 `joint_bridge`、`pd_sitground`）未登记，平台不会下发。
+- `idle/lock/stand` 映射已在本机固件上实测通过（2026-12-15）；三个步态待现场验证。其他转换（如 `joint_bridge`、`pd_sitground`、舞蹈、拳击）未登记，平台不会下发。
 - 机器人桥、平台和 MQTT Broker 之间的网络延迟、QoS 1 重投递等仍需要现场验证；桥端按会话/序号去重。
 - 当前仓库的通用控制文档和验收用例仍以 Hightorque/Booster 为主，PM01 的差异以本文及 [桥包 README](../bridge/ros2_ws/src/wondermeet_engineai_mqtt/README.md) 为准。

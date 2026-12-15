@@ -75,15 +75,19 @@ ENGINEAI_ACTION_SPECS = tuple(
     for number in range(1, 5)
 )
 
-# PM01 首期只开放图像中核对过的三键状态，映射到原厂 /motion/set_motion_state：
-# LB+Start -> idle、LB+RB -> passive、LB+A -> pd_stand。移动、解锁、拳击和
-# 组合拳需要现场重新确认，先不向操作员展示，也不允许后端下发。
-ENGINEAI_PM01_STATES = ('idle', 'lock', 'stand')
+# PM01 只开放手柄组合键对应的原厂状态，映射到 /motion/set_motion_state：
+# LB+Start -> idle、LB+RB -> passive、LB+A -> pd_stand（2026-12-15 实机验证），
+# LB+X -> rl_amp（机械步态）、LB+Y -> rl_terrain（地形/全地形行走）、
+# LB+↓ -> lower_body_balance（下肢平衡步态），原厂名称取自机器人 dashboard。
+# 平台没有给 PM01 开放移动，进入步态后只保持原地；移动、拳击、舞蹈等不下发。
+ENGINEAI_PM01_STATES = ('idle', 'lock', 'stand', 'amp', 'terrain', 'balance')
 ENGINEAI_PM01_STATE_LABELS = {
     'idle': '零力矩状态', 'lock': '阻尼状态', 'stand': '预备站立',
+    'amp': '机械步态', 'terrain': '地形行走', 'balance': '下肢平衡',
 }
 ENGINEAI_PM01_STATE_KEYS = {
     'idle': 'LB + Start', 'lock': 'LB + RB', 'stand': 'LB + A',
+    'amp': 'LB + X', 'terrain': 'LB + Y', 'balance': 'LB + ↓',
 }
 
 # 型号级覆盖：同一品牌的不同机型控制能力可能差很多，不能只靠品牌级白名单。

@@ -133,3 +133,22 @@ def test_unknown_state_is_rejected():
     logic.update_motion_state('idle', ['passive'])
     decision = logic.handle(command(state='dance'))
     assert not decision.accepted
+
+
+def test_gait_states_map_to_engineai_motions():
+    # LB+X / LB+Y / LB+↓ 对应原厂 rl_amp / rl_terrain / lower_body_balance。
+    expected = {'amp': 'rl_amp', 'terrain': 'rl_terrain', 'balance': 'lower_body_balance'}
+    logic, _ = make_logic()
+    for seq, (state, motion) in enumerate(expected.items(), start=1):
+        logic.update_motion_state('pd_stand', ['passive', *expected.values()])
+        decision = logic.handle(command(state=state, seq=seq))
+        assert decision.accepted, decision.reason
+        assert decision.target == motion
+
+
+def test_gait_rejected_when_robot_does_not_offer_it():
+    logic, _ = make_logic()
+    logic.update_motion_state('passive', ['idle', 'pd_stand'])
+    decision = logic.handle(command(state='terrain'))
+    assert not decision.accepted
+    assert decision.target is None
