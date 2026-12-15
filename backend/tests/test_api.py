@@ -901,3 +901,54 @@ def test_stream_fps_env_override(monkeypatch):
     finally:
         monkeypatch.delenv('WONDERMEET_STREAM_FPS', raising=False)
         assert importlib.reload(video).STREAM_FPS == 20
+
+
+def test_engineai_pm01_clock_skew_is_compensated(client_factory):
+    # PM01 开机后厂商软件把系统时间设成运动控制板时间（实测快约 7 分钟），
+    # 平台按接收时间入库，并拒绝原始时间戳不递增的重放报文。
+    env = dict(WONDERMEET_ENGINEAI_BRIDGE_TOKEN='engineai-token')
+    with client_factory(**env) as client:
+        robot = create(client, number='PM01-001', brand='engineai', model='PM01',
+                       ip='192.168.160.109').json()
+        topic = 'wondermeet/robot/PM01-001/state'
+        base = datetime.now(timezone.utc) + timedelta(seconds=434)
+
+        def body(observed):
+            return {'schema': 'wondermeet.engineai.v1', 'brand': 'engineai', 'model': 'PM01',
+                    'device_number': 'PM01-001',
+                    'state': {'observed_at': observed.isoformat(), 'operating_state': 'idle',
+                              'current_motion_task': 'idle', 'battery_percent': 76,
+                              'temperature': 38.7, 'temperature_source': 'motor_max'}}
+
+        assert ingest_mqtt(client, topic, signed_mqtt(body(base), 'engineai-token')) is True
+        row = client.get(f"/api/v1/robots/{robot['id']}").json()
+        assert row['connection_status'] == 'online'
+        assert row['battery_percent'] == 76
+        observed = datetime.fromisoformat(row['observed_at'].replace('Z', '+00:00'))
+        assert abs((observed - datetime.now(timezone.utc)).total_seconds()) < 5
+
+        # 同一条报文重放、或原始时间戳倒退，都不入库
+        assert ingest_mqtt(client, topic, signed_mqtt(body(base), 'engineai-token')) is False
+        assert ingest_mqtt(client, topic, signed_mqtt(body(base - timedelta(seconds=1)), 'engineai-token')) is False
+        assert ingest_mqtt(client, topic, signed_mqtt(body(base + timedelta(seconds=1)), 'engineai-token')) is True
+
+        # 超出 PM01 容忍范围仍然拒收
+        with pytest.raises(ValueError):
+            ingest_mqtt(client, topic, signed_mqtt(
+                body(datetime.now(timezone.utc) + timedelta(hours=1)), 'engineai-token'))
+
+
+def test_clock_skew_tolerance_is_model_specific(client_factory):
+    from backend.app.brands import clock_skew_tolerance
+
+    assert clock_skew_tolerance('engineai', 'PM01') == 900
+    assert clock_skew_tolerance('engineai', 'ZQ') == 0
+    assert clock_skew_tolerance('unitree', 'G1') == 0
+    env = dict(WONDERMEET_ENGINEAI_BRIDGE_TOKEN='engineai-token')
+    with client_factory(**env) as client:
+        create(client, number='ZQ-001', brand='engineai', model='ZQ', ip='192.168.1.130')
+        body = {'schema': 'wondermeet.engineai.v1', 'brand': 'engineai', 'model': 'ZQ',
+                'device_number': 'ZQ-001',
+                'state': {'observed_at': (datetime.now(timezone.utc) + timedelta(seconds=434)).isoformat()}}
+        with pytest.raises(ValueError):
+            ingest_mqtt(client, 'wondermeet/robot/ZQ-001/state', signed_mqtt(body, 'engineai-token'))

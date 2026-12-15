@@ -24,4 +24,8 @@ BRAND = Brand(
     # ZQ 机上桥沿用早期模板，schema 写成设备名 zq-001；平台协议名是
     # wondermeet.engineai.v1，两种写法都要认。
     schema_aliases={'wondermeet.engineai.v1': ('zq-001',)},
+    # PM01 开机时厂商 system_monitor 会关闭 NTP，把系统时间设成内部运动控制板
+    # （192.168.0.163）的时间，实测比标准时间快约 7 分钟，每次重启都会复现。
+    # 平台不去改机器人时钟，按接收时间入库，并用原始时间戳单调递增防重放。
+    clock_skew_tolerance={'PM01': 900},
 )

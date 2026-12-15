@@ -51,6 +51,19 @@ def adapter_supported(brand, model):
     return schema_for(brand, model) is not None
 
 
+def clock_skew_tolerance(brand, model):
+    """该型号允许的机器人时钟偏差（秒），未登记为 0。"""
+    adapter = BRAND_MAP.get(canonical_brand(brand))
+    if adapter is None:
+        return 0.0
+    key = model_key(model)
+    for family, seconds in adapter.clock_skew_tolerance.items():
+        family_key = model_key(family)
+        if key == family_key or key.startswith(family_key + ' '):
+            return float(seconds)
+    return 0.0
+
+
 def schema_accepted(brand, model, value):
     expected = schema_for(brand, model)
     if expected is None:
