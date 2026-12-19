@@ -4,8 +4,7 @@
 import {computed,reactive,ref} from 'vue'
 import {closeLink,onLinkLost,openLink,sleep,writePacket} from './link'
 import type {LinkMode} from './link'
-import {BANDS} from './bands'
-import type {BandId} from './bands'
+import {BAND} from './bands'
 import {DEFAULT_SONG_SECONDS,SINGER_FALLBACK,SINGER_LOAD_MS} from './songs'
 
 export type RestingFlow='idle'|'prepare_failed'|'ready'|'stop_failed'|'finish_failed'|'finished'
@@ -28,7 +27,6 @@ const MIN_SONG_SECONDS=15
 const ENTRY_MARGIN_SECONDS=5
 
 const BAUD_KEY='wm-band-baud'
-const BAND_KEY='wm-band-id'
 export const RESTING_FLOWS:readonly RestingFlow[]=['idle','prepare_failed','ready','stop_failed','finish_failed','finished']
 export const FLOW_LABELS:Record<BandFlow,string>={disconnected:'未连接',idle:'未准备',preparing:'准备中',prepare_failed:'准备失败，请重试',ready:'准备就绪',playing:'演奏中',stopping:'停止中',stop_failed:'需要停止',finishing:'结束处理中',finish_failed:'结束失败，请重试',finished:'已结束'}
 const TRANSITIONS:Record<BandFlow,readonly BandFlow[]>={
@@ -54,32 +52,28 @@ const ALLOWED:Record<BandAction,readonly BandFlow[]>={
 }
 const isResting=(value:unknown):value is RestingFlow=>RESTING_FLOWS.includes(value as RestingFlow)
 
-const savedBand=localStorage.getItem(BAND_KEY)
-const initialProfile=BANDS.find(item=>item.id===savedBand)??BANDS[0]
-function loadRecovery(key:string):RestingFlow{const saved=localStorage.getItem(key);return isResting(saved)?saved:'idle'}
+const savedFlow=localStorage.getItem(BAND.flowKey)
 const savedBaud=Number(localStorage.getItem(BAUD_KEY))
 export const band=reactive({
-  id:initialProfile.id as BandId,
   flow:'disconnected' as BandFlow,
   // 断线或刷新后要恢复到的状态：演奏中断开就必须先停止，准备中断开就要重新准备。
-  recovery:loadRecovery(initialProfile.flowKey),
+  recovery:(isResting(savedFlow)?savedFlow:'idle') as RestingFlow,
   mode:null as LinkMode|null,
   linking:false,
   baud:savedBaud>0?savedBaud:9600,
-  songId:initialProfile.songs[0].id,
+  songId:BAND.songs[0].id,
   error:'',
   startedAt:0, // 本首开始时间，仅在「演奏中」有效
   nextAt:0, // 自动播放下一首的时刻，0 表示没有在等待
 })
-export const bandProfile=computed(()=>BANDS.find(item=>item.id===band.id)??BANDS[0])
-const findSong=(id:string)=>bandProfile.value.songs.find(item=>item.id===id)
+const findSong=(id:string)=>BAND.songs.find(item=>item.id===id)
 export const bandLog=ref<{id:number;time:string;text:string;bad:boolean}[]>([])
 export const bandQueue=ref<{key:number;songId:string}[]>([])
-function loadDurations(key:string):Record<string,number>{
-  try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(key)||'{}')).filter((row):row is [string,number]=>typeof row[1]==='number'&&row[1]>=MIN_SONG_SECONDS))}
+function loadDurations():Record<string,number>{
+  try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(BAND.durationKey)||'{}')).filter((row):row is [string,number]=>typeof row[1]==='number'&&row[1]>=MIN_SONG_SECONDS))}
   catch{return {}}
 }
-const durations=ref(loadDurations(initialProfile.durationKey))
+const durations=ref(loadDurations())
 export const bandConnected=computed(()=>band.mode!==null)
 // 这些状态下设备可能还在动，不允许退出登录，导航上也会提示。
 export const bandActive=computed(()=>band.nextAt>0||['preparing','playing','stopping','stop_failed','finishing'].includes(band.flow))
@@ -102,7 +96,7 @@ function recoveryFor(flow:BandFlow):RestingFlow{
   if(flow==='finishing')return 'finish_failed'
   return isResting(flow)?flow:'idle'
 }
-function saveRecovery(flow:RestingFlow){band.recovery=flow;localStorage.setItem(bandProfile.value.flowKey,flow)}
+function saveRecovery(flow:RestingFlow){band.recovery=flow;localStorage.setItem(BAND.flowKey,flow)}
 function moveTo(next:BandFlow){
   if(!TRANSITIONS[band.flow].includes(next))throw new Error(`非法状态转换：${band.flow} → ${next}`)
   band.flow=next
@@ -112,22 +106,6 @@ function moveTo(next:BandFlow){
 export function canBand(action:BandAction){
   if(action==='stop'&&band.nextAt>0)return true
   return !band.linking&&(action==='connect'?!bandConnected.value:bandConnected.value)&&ALLOWED[action].includes(band.flow)
-}
-
-// 两支乐队的设备地址不同，只允许在未连接时切换；流程状态和歌曲时长各存各的。
-export const canSwitchBand=computed(()=>band.flow==='disconnected'&&!band.linking)
-export function switchBand(id:BandId){
-  if(!canSwitchBand.value||id===band.id)return
-  newRun()
-  band.id=id
-  const profile=bandProfile.value
-  band.recovery=loadRecovery(profile.flowKey)
-  band.songId=profile.songs[0].id
-  band.error=''
-  bandQueue.value=[]
-  durations.value=loadDurations(profile.durationKey)
-  localStorage.setItem(BAND_KEY,id)
-  log(`已切换到${profile.name}`)
 }
 
 const send=(address:string,command:string)=>writePacket(address,`${command}\n`)
@@ -141,7 +119,7 @@ async function sendRepeated(current:()=>boolean,address:string,command:string,ga
 
 // 逐个地址停止，流程中途被取代时返回 false。
 async function stopEach(current:()=>boolean){
-  for(const [index,address] of bandProfile.value.finishAddresses.entries()){
+  for(const [index,address] of BAND.finishAddresses.entries()){
     if(index)await sleep(CROSS_ADDRESS_GAP)
     if(!current())return false
     await sendRepeated(current,address,'stop',GUITAR_ROBOT_GAP)
@@ -159,7 +137,7 @@ export async function connectBand(){
   try{
     band.mode=await openLink(baud,()=>log('Web Serial 连接失败，改用 WebUSB'))
     localStorage.setItem(BAUD_KEY,String(baud))
-    log(`${bandProfile.value.name}：${band.mode==='webusb'?'USB':'串口'}已连接：${baud}，8N1`)
+    log(`${BAND.name}：${band.mode==='webusb'?'USB':'串口'}已连接：${baud}，8N1`)
     moveTo(band.recovery)
   }catch(error){
     if((error as Error)?.name==='NotFoundError')log('未选择设备')
@@ -214,7 +192,7 @@ async function runFlow(start:BandFlow,done:BandFlow|null,failed:BandFlow|null,jo
 export async function prepareBand(){
   if(!canBand('prepare'))return
   await runFlow('preparing','ready','prepare_failed',async current=>{
-    const {drum,piano,guitarRobot,seatSong}=bandProfile.value
+    const {drum,piano,guitarRobot,seatSong}=BAND
     if(seatSong){
       await send(drum,seatSong)
       log(`架子鼓：${seatSong} ${findSong(seatSong)?.name??''}`)
@@ -234,7 +212,7 @@ export async function playBand(){
   if(!canBand('play'))return
   const song=findSong(band.songId)
   if(!song){fail(new Error(`歌曲 ${band.songId} 缺少配置`));return}
-  const {drum,piano,guitar,guitarRobot,singer,steadyEntry}=bandProfile.value
+  const {drum,piano,guitar,guitarRobot,singer,steadyEntry}=BAND
   // 鼓在 T=0 发送，其余设备至少晚一个跨地址间隔，否则会丢包。
   const entryAt=Math.max(song.delay,CROSS_ADDRESS_GAP)
   const singerSong=song.singerSong??song.id
@@ -292,7 +270,7 @@ export function setSongDuration(id:string,seconds:number|null){
   if(band.flow==='playing'&&band.songId===id&&target*1000<Date.now()-band.startedAt-WATCH_INTERVAL*5)return '当前已经播放超过这个时长'
   if(seconds===null)delete durations.value[id]
   else durations.value[id]=seconds
-  localStorage.setItem(bandProfile.value.durationKey,JSON.stringify(durations.value))
+  localStorage.setItem(BAND.durationKey,JSON.stringify(durations.value))
   return ''
 }
 // 操作员确认歌曲刚放完：记下时长，随后由演奏流程自动停止并接着播放列表。
@@ -335,7 +313,7 @@ async function playNextSong(){
 export async function stopBand(playNext=false){
   if(!canBand('stop'))return
   const stopped=await runFlow('stopping','ready','stop_failed',async current=>{
-    if(!bandProfile.value.broadcastStop){await stopEach(current);return}
+    if(!BAND.broadcastStop){await stopEach(current);return}
     await sendRepeated(current,BROADCAST,'stop')
     log('所有设备：停止演奏')
   })
@@ -345,7 +323,7 @@ export async function stopBand(playNext=false){
 export async function finishBand(){
   if(!canBand('finish'))return
   await runFlow('finishing','finished','finish_failed',async current=>{
-    const {piano,guitarRobot}=bandProfile.value
+    const {piano,guitarRobot}=BAND
     if(!await stopEach(current))return
     await sleep(STEP_DELAY)
     if(!current())return

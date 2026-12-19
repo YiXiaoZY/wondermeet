@@ -4,9 +4,8 @@ import {AGIBOT_SONGS} from './agibot-songs'
 import {BAND_SONGS} from './songs'
 import type {BandSong} from './songs'
 
-export type BandId='unitree'|'agibot'
+type BandId='agibot'|'agibot'
 export type BandProfile={
-  id:BandId
   name:string
   songs:readonly BandSong[]
   drum:string
@@ -24,7 +23,7 @@ export type BandProfile={
 }
 
 const UNITREE:BandProfile={
-  id:'unitree',name:'宇树乐队',songs:BAND_SONGS,
+  name:'宇树乐队',songs:BAND_SONGS,
   drum:'0001',piano:'0002',guitar:'0003',guitarRobot:'0004',singer:'0005',
   finishAddresses:['0001','0002','0003','0004','0005','0006'],
   broadcastStop:true,steadyEntry:false,
@@ -33,11 +32,14 @@ const UNITREE:BandProfile={
 }
 // 智元灵犀乐队不用广播，也没有 0006。
 const AGIBOT:BandProfile={
-  id:'agibot',name:'智元乐队',songs:AGIBOT_SONGS,
+  name:'智元乐队',songs:AGIBOT_SONGS,
   drum:'0011',piano:'0022',guitar:'0003',guitarRobot:'0044',singer:'0055',
   finishAddresses:['0011','0022','0003','0044','0055'],
   broadcastStop:false,seatSong:'000',steadyEntry:true,
   prepareNote:'继续后架子鼓先执行 000 标准坐姿，再让吉他机器人和钢琴准备。',
   flowKey:'wm-band-agibot-flow',durationKey:'wm-band-agibot-durations',
 }
-export const BANDS:readonly BandProfile[]=[UNITREE,AGIBOT]
+const BANDS={unitree:UNITREE,agibot:AGIBOT}
+// 页面只控制这一支乐队，没有切换入口；给宇树乐队的电脑构建时改成 'unitree'。
+const ACTIVE_BAND:BandId='agibot'
+export const BAND:BandProfile=BANDS[ACTIVE_BAND]

@@ -2,9 +2,9 @@
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {Check,CircleStop,Flag,Info,ListEnd,ListMusic,ListStart,ListVideo,LoaderCircle,Music,Play,Plug,Radio,ScrollText,Search,SkipForward,Trash2,TriangleAlert,Unplug,Wand2,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
-import {BANDS} from '../band/bands'
+import {BAND} from '../band/bands'
 import {isAndroid,linkSupported} from '../band/link'
-import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandProfile,bandQueue,canBand,canSwitchBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,hasCustomDuration,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,switchBand,unqueueSong} from '../band/show'
+import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandQueue,canBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,hasCustomDuration,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,unqueueSong} from '../band/show'
 import type {RestingFlow} from '../band/show'
 
 // 乐队控制不经过后端：浏览器通过 USB 无线模块直接给乐队设备发指令。
@@ -21,14 +21,14 @@ const confirm=ref<Confirm|null>(null)
 const query=ref('')
 const logBox=ref<HTMLElement>()
 
-const song=computed(()=>bandProfile.value.songs.find(item=>item.id===band.songId)??bandProfile.value.songs[0])
-const songs=computed(()=>{const key=query.value.trim().toLowerCase();return bandProfile.value.songs.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
+const song=computed(()=>BAND.songs.find(item=>item.id===band.songId)??BAND.songs[0])
+const songs=computed(()=>{const key=query.value.trim().toLowerCase();return BAND.songs.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
 const songLocked=computed(()=>['preparing','playing','stopping','stop_failed','finishing','finish_failed'].includes(band.flow))
 const flowTone=computed(()=>band.flow==='ready'||band.flow==='finished'?'online':band.flow.endsWith('_failed')?'bad':band.flow==='idle'||band.flow==='disconnected'?'offline':'stale')
 // 播放进度与播放列表
 const nowMs=ref(Date.now())
 const clock=setInterval(()=>{nowMs.value=Date.now()},250)
-const songName=(id:string)=>bandProfile.value.songs.find(item=>item.id===id)?.name??id
+const songName=(id:string)=>BAND.songs.find(item=>item.id===id)?.name??id
 const formatTime=(seconds:number)=>`${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`
 const elapsed=computed(()=>band.flow==='playing'?Math.max(0,(nowMs.value-band.startedAt)/1000):0)
 const duration=computed(()=>songDuration(band.songId))
@@ -36,7 +36,7 @@ const played=computed(()=>Math.min(elapsed.value,duration.value))
 const nextIn=computed(()=>band.nextAt?Math.max(1,Math.ceil((band.nextAt-nowMs.value)/1000)):0)
 const durationDraft=ref(''),durationError=ref('')
 function syncDuration(){durationDraft.value=formatTime(duration.value);durationError.value=''}
-watch([()=>band.id,()=>band.songId,duration],syncDuration,{immediate:true})
+watch([()=>band.songId,duration],syncDuration,{immediate:true})
 function saveDuration(){
   const text=durationDraft.value.trim().replace('：',':')
   if(!text){durationError.value=setSongDuration(band.songId,null);if(!durationError.value)syncDuration();return}
@@ -73,8 +73,8 @@ const unsupported=computed(()=>{
     :`浏览器只在本机地址或 HTTPS 页面开放 USB。WonderMeet 装在插着无线模块的这台电脑上时，请改用 http://localhost:${location.port||'80'} 打开。`
 })
 
-function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。'+bandProfile.value.prepareNote,action:'开始准备',run:prepareBand}}
-function askFinish(){cancelNextSong();confirm.value={title:'确认结束',message:'将停止'+bandProfile.value.name+'的全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
+function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。'+BAND.prepareNote,action:'开始准备',run:prepareBand}}
+function askFinish(){cancelNextSong();confirm.value={title:'确认结束',message:'将停止'+BAND.name+'的全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
 function onRestore(event:Event){
   const select=event.target as HTMLSelectElement,next=select.value as RestingFlow
   select.value=band.flow
@@ -90,7 +90,7 @@ onMounted(scrollLog)
 
 <template>
   <div class="page-heading">
-    <div class="band-title"><h1>乐队控制</h1><div class="band-switch" role="group" aria-label="选择乐队"><button v-for="item in BANDS" :key="item.id" :class="{active:item.id===band.id}" :aria-pressed="item.id===band.id" :disabled="!canSwitchBand&&item.id!==band.id" :title="canSwitchBand||item.id===band.id?'':'断开连接后才能切换乐队'" @click="switchBand(item.id)">{{item.name}}</button></div></div>
+    <div><h1>乐队控制</h1></div>
     <div class="heading-actions">
       <button v-if="!bandConnected" class="button primary" :disabled="!canBand('connect')||!linkSupported" @click="connectBand"><LoaderCircle v-if="band.linking" class="spinning" :size="18"/><Plug v-else :size="18"/>{{band.linking?'正在连接':'连接设备'}}</button>
       <button v-else class="button secondary" :disabled="!canBand('disconnect')" :title="canBand('disconnect')?'':'请先结束演出再断开'" @click="disconnectBand"><Unplug :size="18"/>断开连接</button>
@@ -185,12 +185,6 @@ onMounted(scrollLog)
 
 <style scoped>
 .band-notice{margin-bottom:18px}
-.band-title{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px}
-.band-switch{display:flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:11px;background:#fff}
-.band-switch button{min-height:34px;padding:0 14px;border-radius:8px;font-size:13px;color:#607781}
-.band-switch button:not(:disabled):hover{color:#12856f}
-.band-switch button.active{background:#e8f8f2;color:#12856f;font-weight:600}
-.band-switch button:disabled{opacity:.45;cursor:not-allowed}
 .form-info p{font-size:12px;line-height:1.7}
 .band-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
 .band-column{display:grid;gap:18px;min-width:0}
