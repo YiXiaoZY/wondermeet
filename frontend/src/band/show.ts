@@ -18,9 +18,16 @@ const SEND_COUNT=3
 const SEND_GAP=60
 const GUITAR_ROBOT_GAP=150
 const STEP_DELAY=1000
+// 播放列表：歌曲放完后等 1 秒发停止，停止后再等 5 秒播下一首。
+const SONG_END_DELAY=1000
+const NEXT_SONG_DELAY=5000
+const WATCH_INTERVAL=200
+// 时长必须长过进奏阶段（最晚约 11 秒发完全部指令）。
+export const MIN_SONG_SECONDS=15
 
 const BAUD_KEY='wm-band-baud'
 const FLOW_KEY='wm-band-flow'
+const DURATION_KEY='wm-band-durations'
 export const RESTING_FLOWS:readonly RestingFlow[]=['idle','prepare_failed','ready','stop_failed','finish_failed','finished']
 export const FLOW_LABELS:Record<BandFlow,string>={disconnected:'未连接',idle:'未准备',preparing:'准备中',prepare_failed:'准备失败，请重试',ready:'准备就绪',playing:'演奏中',stopping:'停止中',stop_failed:'需要停止',finishing:'结束处理中',finish_failed:'结束失败，请重试',finished:'已结束'}
 const TRANSITIONS:Record<BandFlow,readonly BandFlow[]>={
@@ -28,7 +35,7 @@ const TRANSITIONS:Record<BandFlow,readonly BandFlow[]>={
   idle:['preparing'],
   preparing:['ready','prepare_failed'],
   prepare_failed:['preparing'],
-  ready:['playing','finishing'],
+  ready:['playing','stopping','finishing'],
   playing:['stopping'],
   stopping:['ready','stop_failed'],
   stop_failed:['stopping'],
@@ -57,14 +64,26 @@ export const band=reactive({
   baud:savedBaud>0?savedBaud:9600,
   songId:BAND_SONGS[0].id,
   error:'',
+  startedAt:0, // 本首开始时间，仅在「演奏中」有效
+  nextAt:0, // 自动播放下一首的时刻，0 表示没有在等待
 })
 export const bandLog=ref<{id:number;time:string;text:string;bad:boolean}[]>([])
+export const bandQueue=ref<{key:number;songId:string}[]>([])
+function loadDurations():Record<string,number>{
+  try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(DURATION_KEY)||'{}')).filter((row):row is [string,number]=>typeof row[1]==='number'&&row[1]>=MIN_SONG_SECONDS))}
+  catch{return {}}
+}
+const durations=ref(loadDurations())
 export const bandConnected=computed(()=>band.mode!==null)
 // 这些状态下设备可能还在动，不允许退出登录，导航上也会提示。
-export const bandActive=computed(()=>['preparing','playing','stopping','stop_failed','finishing'].includes(band.flow))
+export const bandActive=computed(()=>band.nextAt>0||['preparing','playing','stopping','stop_failed','finishing'].includes(band.flow))
 
 let runToken=0
 let logId=0
+let queueKey=0
+
+// 任何新操作都会让之前的流程和下一首倒计时失效。
+function newRun(){band.nextAt=0;return ++runToken}
 
 function log(text:string,bad=false){
   bandLog.value.push({id:++logId,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),text,bad})
@@ -85,6 +104,7 @@ function moveTo(next:BandFlow){
   log(`流程状态：${FLOW_LABELS[next]}`)
 }
 export function canBand(action:BandAction){
+  if(action==='stop'&&band.nextAt>0)return true
   return !band.linking&&(action==='connect'?!bandConnected.value:bandConnected.value)&&ALLOWED[action].includes(band.flow)
 }
 
@@ -115,7 +135,7 @@ export async function connectBand(){
 }
 function markDisconnected(reason:string){
   if(band.flow==='disconnected')return
-  runToken+=1
+  newRun()
   saveRecovery(recoveryFor(band.flow))
   band.mode=null
   band.flow='disconnected'
@@ -133,25 +153,28 @@ export async function disconnectBand(){
 // 只改网页上的流程状态，不向任何设备发指令。
 export function restoreBandFlow(next:RestingFlow){
   if(!bandConnected.value||band.linking||!isResting(band.flow))return
-  runToken+=1
+  newRun()
   band.flow=next
   saveRecovery(next)
   log(`手动校正流程状态：${FLOW_LABELS[next]}（未发送设备指令）`)
 }
 
-// 执行一段流程；被停止、断线等更新的操作取代后，旧流程的结果和错误都不再生效。
+// 执行一段流程，正常走完返回 true；被停止、断线等更新的操作取代后，旧流程的结果和错误都不再生效。
 async function runFlow(start:BandFlow,done:BandFlow|null,failed:BandFlow|null,job:(current:()=>boolean)=>Promise<void>){
   band.error=''
-  const token=++runToken
+  const token=newRun()
   const current=()=>token===runToken&&bandConnected.value
   moveTo(start)
   try{
     await job(current)
-    if(current()&&done)moveTo(done)
+    if(!current())return false
+    if(done)moveTo(done)
+    return true
   }catch(error){
-    if(!current())return
+    if(!current())return false
     fail(error)
     if(failed)moveTo(failed)
+    return false
   }
 }
 
@@ -177,8 +200,10 @@ export async function playBand(){
   const singerLead=SINGER_LOAD_MS[singerSong]??SINGER_LOAD_MS[SINGER_FALLBACK]
   const singerAt=Math.max(entryAt-singerLead,CROSS_ADDRESS_GAP)
   const seconds=(ms:number)=>(ms/1000).toFixed(1)
-  // 演奏没有完成回执，发完后保持「演奏中」，由操作员点停止；出错时同样停在这里等待停止。
-  await runFlow('playing',null,null,async current=>{
+  // 演奏没有完成回执，只能按歌曲时长判断放完；没设时长就一直保持「演奏中」，由操作员点停止。
+  // 发送出错时也停在「演奏中」等待人工停止，不会自动切歌。
+  const ended=await runFlow('playing',null,null,async current=>{
+    band.startedAt=Date.now()
     await send(DRUM,song.id)
     if(!current())return
     log(`架子鼓：歌曲 ${song.id}（其余设备 ${seconds(entryAt)} 秒进）`)
@@ -201,15 +226,73 @@ export async function playBand(){
     if(!current())return
     await sendRepeated(current,GUITAR,song.bpm)
     log(`吉他设备：${song.bpm} BPM`)
+    while(Date.now()-band.startedAt<(songDuration(song.id)??Infinity)*1000){
+      await sleep(WATCH_INTERVAL)
+      if(!current())return
+    }
+    log(`歌曲 ${song.id} 已到设定时长`)
+    await sleep(SONG_END_DELAY)
   })
+  if(ended)await stopBand(true)
 }
 
-export async function stopBand(){
+export const songDuration=(id:string)=>durations.value[id]??BAND_SONGS.find(item=>item.id===id)?.duration
+// seconds 为 null 时清除；返回错误说明，成功返回空字符串。
+export function setSongDuration(id:string,seconds:number|null){
+  if(seconds===null){
+    delete durations.value[id]
+  }else{
+    if(!(seconds>=MIN_SONG_SECONDS&&seconds<=3600))return `时长应在 ${MIN_SONG_SECONDS} 秒到 60 分钟之间`
+    if(band.flow==='playing'&&band.songId===id&&seconds*1000<Date.now()-band.startedAt-WATCH_INTERVAL*5)return '当前已经播放超过这个时长'
+    durations.value[id]=seconds
+  }
+  localStorage.setItem(DURATION_KEY,JSON.stringify(durations.value))
+  return ''
+}
+// 操作员确认歌曲刚放完：记下时长，随后由演奏流程自动停止并接着播放列表。
+export function markSongEnded(){
+  if(band.flow!=='playing')return ''
+  return setSongDuration(band.songId,Math.round((Date.now()-band.startedAt)/1000))
+}
+
+export function queueSong(songId:string,position:'next'|'last'){
+  const item={key:++queueKey,songId}
+  if(position==='next')bandQueue.value.unshift(item)
+  else bandQueue.value.push(item)
+  log(`播放列表：${songId} ${position==='next'?'下一首播放':'加到末尾'}`)
+}
+export function unqueueSong(key:number){
+  bandQueue.value=bandQueue.value.filter(item=>item.key!==key)
+  if(!bandQueue.value.length)cancelNextSong()
+}
+export function clearQueue(){bandQueue.value=[];cancelNextSong()}
+export function cancelNextSong(){
+  if(!band.nextAt)return
+  newRun()
+  log('已取消自动播放下一首')
+}
+async function playNextSong(){
+  if(band.flow!=='ready'||!bandQueue.value.length)return
+  const token=newRun()
+  band.nextAt=Date.now()+NEXT_SONG_DELAY
+  log(`${NEXT_SONG_DELAY/1000} 秒后播放下一首`)
+  await sleep(NEXT_SONG_DELAY)
+  if(token!==runToken)return
+  band.nextAt=0
+  const next=bandQueue.value.shift()
+  if(!next)return
+  band.songId=next.songId
+  void playBand()
+}
+
+// 人工停止（默认）不会接着播，播放列表保留；playNext 为 true 时停止后自动播下一首。
+export async function stopBand(playNext=false){
   if(!canBand('stop'))return
-  await runFlow('stopping','ready','stop_failed',async current=>{
+  const stopped=await runFlow('stopping','ready','stop_failed',async current=>{
     await sendRepeated(current,BROADCAST,'stop')
     log('所有设备：停止演奏')
   })
+  if(stopped&&playNext)await playNextSong()
 }
 
 export async function finishBand(){

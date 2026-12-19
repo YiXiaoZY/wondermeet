@@ -1,7 +1,8 @@
 // 乐队曲目表。编号就是发给架子鼓（0001）的曲目号，改动前先核对鼓机曲库。
 // bpm：钢琴和吉他共用的节奏；delay：进奏时间（毫秒，从点击「开始演奏」算起）；
-// singerSong：歌手改唱另一条动作时填写，不写就用自己的编号。
-export type BandSong={id:string;name:string;bpm:string;delay:number;singerSong?:string}
+// singerSong：歌手改唱另一条动作时填写，不写就用自己的编号；
+// duration：歌曲时长（秒，从点击「开始演奏」算起），播放列表靠它判断放完，页面上设置的时长优先。
+export type BandSong={id:string;name:string;bpm:string;delay:number;singerSong?:string;duration?:number}
 
 export const BAND_SONGS:readonly BandSong[]=[
   {id:'001',name:'坐姿',bpm:'99',delay:8000},

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import {computed,nextTick,onMounted,ref,watch} from 'vue'
-import {CircleStop,Flag,Info,ListMusic,LoaderCircle,Music,Play,Plug,Radio,ScrollText,Search,TriangleAlert,Unplug,Wand2} from 'lucide-vue-next'
+import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
+import {Check,CircleStop,Flag,Info,ListEnd,ListMusic,ListStart,ListVideo,LoaderCircle,Music,Play,Plug,Radio,ScrollText,Search,SkipForward,Trash2,TriangleAlert,Unplug,Wand2,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {BAND_SONGS} from '../band/songs'
 import {isAndroid,linkSupported} from '../band/link'
-import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,canBand,connectBand,disconnectBand,finishBand,playBand,prepareBand,restoreBandFlow,stopBand} from '../band/show'
+import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandQueue,canBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,unqueueSong} from '../band/show'
 import type {RestingFlow} from '../band/show'
 
 // 乐队控制不经过后端：浏览器通过 USB 无线模块直接给乐队设备发指令。
@@ -25,6 +25,43 @@ const song=computed(()=>BAND_SONGS.find(item=>item.id===band.songId)??BAND_SONGS
 const songs=computed(()=>{const key=query.value.trim().toLowerCase();return BAND_SONGS.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
 const songLocked=computed(()=>['preparing','playing','stopping','stop_failed','finishing','finish_failed'].includes(band.flow))
 const flowTone=computed(()=>band.flow==='ready'||band.flow==='finished'?'online':band.flow.endsWith('_failed')?'bad':band.flow==='idle'||band.flow==='disconnected'?'offline':'stale')
+// 播放进度与播放列表
+const nowMs=ref(Date.now())
+const clock=setInterval(()=>{nowMs.value=Date.now()},250)
+const songName=(id:string)=>BAND_SONGS.find(item=>item.id===id)?.name??id
+const formatTime=(seconds:number)=>`${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`
+const elapsed=computed(()=>band.flow==='playing'?Math.max(0,(nowMs.value-band.startedAt)/1000):0)
+const duration=computed(()=>songDuration(band.songId))
+const nextIn=computed(()=>band.nextAt?Math.max(1,Math.ceil((band.nextAt-nowMs.value)/1000)):0)
+const durationDraft=ref(''),durationError=ref('')
+function syncDuration(){durationDraft.value=duration.value?formatTime(duration.value):'';durationError.value=''}
+watch([()=>band.songId,duration],syncDuration,{immediate:true})
+function saveDuration(){
+  const text=durationDraft.value.trim().replace('：',':')
+  if(!text){durationError.value=setSongDuration(band.songId,null);return}
+  const match=/^(?:(\d{1,2}):)?(\d{1,4})$/.exec(text)
+  if(!match||(match[1]&&Number(match[2])>59)){durationError.value='请按 分:秒 填写，例如 3:45';return}
+  durationError.value=setSongDuration(band.songId,Number(match[1]??0)*60+Number(match[2]))
+  if(!durationError.value)syncDuration()
+}
+function songEnded(){durationError.value=markSongEnded()}
+
+// 歌曲右键菜单（手机长按触发同一事件）
+const menu=ref<{songId:string;x:number;y:number}|null>(null)
+const menuBox=ref<HTMLElement>()
+function openMenu(songId:string,event:MouseEvent){
+  menu.value={songId,x:Math.max(8,Math.min(event.clientX,innerWidth-190)),y:Math.max(8,Math.min(event.clientY,innerHeight-130))}
+  void nextTick(()=>menuBox.value?.querySelector('button')?.focus())
+}
+function closeMenu(){menu.value=null}
+function addFromMenu(position:'next'|'last'){if(menu.value)queueSong(menu.value.songId,position);closeMenu()}
+function onPointerDown(event:Event){if(menu.value&&!menuBox.value?.contains(event.target as Node))closeMenu()}
+// 日志更新时会自动滚动，不能因此关掉菜单。
+function onScroll(event:Event){if(event.target!==logBox.value)closeMenu()}
+function onKeydown(event:KeyboardEvent){if(event.key==='Escape')closeMenu()}
+onMounted(()=>{document.addEventListener('pointerdown',onPointerDown);document.addEventListener('keydown',onKeydown);window.addEventListener('scroll',onScroll,true);window.addEventListener('resize',closeMenu)})
+onUnmounted(()=>{clearInterval(clock);document.removeEventListener('pointerdown',onPointerDown);document.removeEventListener('keydown',onKeydown);window.removeEventListener('scroll',onScroll,true);window.removeEventListener('resize',closeMenu)})
+
 const recoveryNote=computed(()=>bandConnected.value?'':RECOVERY_NOTES[band.recovery])
 const canRestore=computed(()=>bandConnected.value&&!band.linking&&RESTING_FLOWS.includes(band.flow as RestingFlow))
 const unsupported=computed(()=>{
@@ -36,7 +73,7 @@ const unsupported=computed(()=>{
 })
 
 function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。继续后将执行准备动作。',action:'开始准备',run:prepareBand}}
-function askFinish(){confirm.value={title:'确认结束',message:'将停止全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
+function askFinish(){cancelNextSong();confirm.value={title:'确认结束',message:'将停止全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
 function onRestore(event:Event){
   const select=event.target as HTMLSelectElement,next=select.value as RestingFlow
   select.value=band.flow
@@ -74,13 +111,28 @@ onMounted(scrollLog)
           <div class="now-name"><small>{{band.flow==='playing'?'正在演奏':'当前歌曲'}}</small><strong>{{song.name}}</strong></div>
           <dl><div><dt>编号</dt><dd>{{song.id}}</dd></div><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></dl>
         </div>
+        <div class="song-time">
+          <div v-if="band.flow==='playing'" class="time-row"><span>已播放 {{formatTime(elapsed)}}<template v-if="duration"> / {{formatTime(duration)}}</template></span><progress v-if="duration" :value="Math.min(elapsed,duration)" :max="duration" aria-label="播放进度"></progress></div>
+          <div class="time-row"><label>歌曲时长<input v-model="durationDraft" placeholder="分:秒" maxlength="6" :aria-invalid="!!durationError" @change="saveDuration"/></label><button v-if="band.flow==='playing'&&!duration" class="button secondary" @click="songEnded"><Check :size="16"/>刚放完，记录时长</button><small v-else-if="!duration">未设时长时不会自动停止和切歌</small></div>
+          <p v-if="durationError" class="form-error" role="alert">{{durationError}}</p>
+        </div>
         <div class="flow-actions">
           <button class="button secondary" :disabled="!canBand('prepare')" @click="askPrepare"><Wand2 :size="18"/>准备</button>
           <button class="button primary" :disabled="!canBand('play')" @click="playBand"><Play :size="18"/>开始演奏</button>
-          <button class="button danger-button" :disabled="!canBand('stop')" @click="stopBand"><CircleStop :size="18"/>停止演奏</button>
+          <button class="button danger-button" :disabled="!canBand('stop')" @click="stopBand()"><CircleStop :size="18"/>停止演奏</button>
           <button class="button secondary" :disabled="!canBand('finish')" @click="askFinish"><Flag :size="18"/>结束演出</button>
         </div>
-        <div class="form-info" :class="{warning:recoveryNote}"><Info :size="17"/><p>{{recoveryNote||'状态只表示指令已发出，设备不会回传结果。歌曲放完后请点「停止演奏」。'}}</p></div>
+        <div class="form-info" :class="{warning:recoveryNote}"><Info :size="17"/><p>{{recoveryNote||'状态只表示指令已发出，设备不会回传结果。设了时长的歌放完会自动停止，其余请手动点「停止演奏」。'}}</p></div>
+      </section>
+
+      <section class="band-card queue-card" aria-labelledby="band-queue-title">
+        <div class="band-card-head">
+          <div class="section-title"><ListVideo :size="18"/><h2 id="band-queue-title">播放列表</h2><span class="section-count">{{bandQueue.length}}</span></div>
+          <div v-if="bandQueue.length" class="queue-tools"><button v-if="band.flow==='playing'" class="text-button" @click="stopBand(true)"><SkipForward :size="15"/>切到下一首</button><button class="text-button danger" @click="clearQueue"><Trash2 :size="15"/>清空</button></div>
+        </div>
+        <div v-if="nextIn" class="next-notice" role="status"><span>{{nextIn}} 秒后播放「{{songName(bandQueue[0]?.songId??'')}}」</span><button class="text-button" @click="cancelNextSong">取消</button></div>
+        <ol v-if="bandQueue.length" class="queue-list"><li v-for="(item,index) in bandQueue" :key="item.key"><span>{{index+1}}</span><strong>{{songName(item.songId)}}</strong><small :class="{missing:!songDuration(item.songId)}">{{songDuration(item.songId)?formatTime(songDuration(item.songId)!):'未设时长'}}</small><button class="icon-button" :aria-label="`移除${songName(item.songId)}`" @click="unqueueSong(item.key)"><X :size="16"/></button></li></ol>
+        <p v-else class="queue-empty">右键点击歌曲（手机长按）即可加入。</p>
       </section>
 
       <section class="band-card" aria-labelledby="band-link-title">
@@ -109,10 +161,16 @@ onMounted(scrollLog)
         <label class="search-box"><Search :size="17"/><input v-model="query" placeholder="搜索编号或歌名" aria-label="搜索歌曲"/></label>
       </div>
       <div class="song-list">
-        <button v-for="item in songs" :key="item.id" class="song-item" :class="{active:item.id===band.songId}" :aria-pressed="item.id===band.songId" :disabled="songLocked" @click="band.songId=item.id"><span>{{item.id}}</span><strong>{{item.name}}</strong><small>{{item.bpm}} BPM</small></button>
+        <button v-for="item in songs" :key="item.id" class="song-item" :class="{active:item.id===band.songId}" :aria-pressed="item.id===band.songId" :aria-disabled="songLocked" @click="songLocked||(band.songId=item.id)" @contextmenu.prevent="openMenu(item.id,$event)"><span>{{item.id}}</span><strong>{{item.name}}</strong><small>{{item.bpm}} BPM</small></button>
         <div v-if="!songs.length" class="empty-search"><Search :size="28"/><p>没有找到匹配的歌曲</p><button class="text-button" @click="query=''">清空搜索</button></div>
       </div>
     </section>
+  </div>
+
+  <div v-if="menu" ref="menuBox" class="song-menu" role="menu" :aria-label="songName(menu.songId)" :style="{left:`${menu.x}px`,top:`${menu.y}px`}" @contextmenu.prevent>
+    <p>{{menu.songId}} {{songName(menu.songId)}}</p>
+    <button role="menuitem" @click="addFromMenu('next')"><ListStart :size="16"/>下一首播放</button>
+    <button role="menuitem" @click="addFromMenu('last')"><ListEnd :size="16"/>加到列表末尾</button>
   </div>
 
   <Modal v-if="confirm" :title="confirm.title" @close="confirm=null">
@@ -140,7 +198,31 @@ onMounted(scrollLog)
 .now-song dd{margin:2px 0 0;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 .flow-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
 .flow-actions .button{min-height:50px;font-size:14px}
-.button:disabled,.song-item:disabled{cursor:not-allowed}
+.song-time{display:grid;gap:8px;margin-top:12px;font-size:12px;color:#607781}
+.time-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-height:36px}
+.time-row>span{font-variant-numeric:tabular-nums}
+.time-row progress{flex:1;min-width:80px;height:6px;border:0;border-radius:3px;overflow:hidden;appearance:none;background:#e6eff0}
+.time-row progress::-webkit-progress-bar{background:#e6eff0}
+.time-row progress::-webkit-progress-value{background:#19b99c}
+.time-row progress::-moz-progress-bar{background:#19b99c}
+.time-row label{display:flex;align-items:center;gap:8px}
+.time-row input{width:76px;height:36px;padding:0 10px;border:1px solid #e2eaee;border-radius:8px;background:#fbfdfe;color:#536f7b;font-size:13px}
+.time-row .button{min-height:36px;padding:6px 12px}
+.time-row small{font-size:11px;color:var(--muted)}
+.queue-tools{display:flex;gap:16px}
+.next-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;padding:9px 12px;border-radius:9px;background:#fff6e4;color:#94702a;font-size:12px}
+.queue-list{display:grid;gap:6px;max-height:230px;margin:0;padding:0;overflow:auto;list-style:none}
+.queue-list li{display:flex;align-items:center;gap:10px;padding:4px 6px 4px 12px;border:1px solid #eef2f4;border-radius:9px;background:#fbfdfd;font-size:12px}
+.queue-list li>span,.queue-list small{color:#8c9ca8;font-variant-numeric:tabular-nums}
+.queue-list strong{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
+.queue-list small{font-size:11px}
+.queue-list small.missing{color:#b0802a}
+.queue-empty{font-size:12px;color:var(--muted)}
+.song-menu{position:fixed;z-index:40;width:182px;padding:6px;border:1px solid var(--border);border-radius:11px;background:#fff;box-shadow:0 12px 34px #22384426}
+.song-menu p{padding:6px 10px;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.song-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:38px;padding:0 10px;border-radius:8px;font-size:13px;text-align:left}
+.song-menu button:hover,.song-menu button:focus-visible{outline:none;background:#e8f8f2;color:#12856f}
+.button:disabled,.song-item[aria-disabled=true]{cursor:not-allowed}
 .button:disabled{opacity:.45;transform:none;box-shadow:none}
 .link-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .link-form label{min-width:0}
@@ -153,11 +235,13 @@ onMounted(scrollLog)
 .song-item>span{color:#8c9ca8;font-variant-numeric:tabular-nums}
 .song-item strong{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
 .song-item small{flex:none;font-size:10px;color:#8c9ca8}
-.song-item:not(:disabled):hover{border-color:#b9ded5}
+.song-item[aria-disabled=true]:not(.active){opacity:.6}
+.song-item{-webkit-touch-callout:none;user-select:none}
+.song-item:not([aria-disabled=true]):hover{border-color:#b9ded5}
 .song-item.active{border-color:#75cbb8;background:#e8f8f2;color:#12856f;opacity:1}
 .song-item:focus-visible{outline-offset:-2px}
 .confirm-copy{margin-bottom:22px;font-size:13px;line-height:1.9;color:#607781}
 @media(max-width:1000px){.song-list{grid-template-columns:1fr}}
-@media(max-width:800px){.band-layout{grid-template-columns:minmax(0,1fr)}.band-column{display:contents}.band-card{order:3}.flow-card{order:1}.song-card{order:2}.song-list{grid-template-columns:1fr 1fr;max-height:340px}}
+@media(max-width:800px){.band-layout{grid-template-columns:minmax(0,1fr)}.band-column{display:contents}.band-card{order:3}.flow-card,.queue-card{order:1}.song-card{order:2}.song-list{grid-template-columns:1fr 1fr;max-height:340px}}
 @media(max-width:540px){.band-layout{gap:14px}.band-card{padding:16px 14px}.song-list{grid-template-columns:1fr}.search-box input{font-size:12px}}
 </style>

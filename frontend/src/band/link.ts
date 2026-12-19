@@ -35,7 +35,16 @@ const USB_PACKET_GAP=30
 const OPEN_SETTLE_MS=300
 const encoder=new TextEncoder()
 
-export const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))
+// 页面最小化或切到后台后，浏览器会把页面定时器放慢到每秒甚至每分钟一次；Worker 里的定时器不受影响。
+const timerWorker=typeof Worker==='undefined'?null:new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'],{type:'text/javascript'})))
+const timerWaiting=new Map<number,()=>void>()
+let timerId=0
+timerWorker?.addEventListener('message',event=>{timerWaiting.get(event.data)?.();timerWaiting.delete(event.data)})
+export const sleep=(ms:number)=>new Promise<void>(resolve=>{
+  if(!timerWorker){setTimeout(resolve,ms);return}
+  timerWaiting.set(++timerId,resolve)
+  timerWorker.postMessage([timerId,ms])
+})
 export const isAndroid=/Android/i.test(navigator.userAgent)
 export const linkSupported=!!(nav.serial||nav.usb)
 
