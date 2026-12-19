@@ -4,14 +4,15 @@
 import {computed,reactive,ref} from 'vue'
 import {closeLink,onLinkLost,openLink,sleep,writePacket} from './link'
 import type {LinkMode} from './link'
-import {BAND_SONGS,DEFAULT_SONG_SECONDS,SINGER_FALLBACK,SINGER_LOAD_MS} from './songs'
+import {BANDS} from './bands'
+import type {BandId} from './bands'
+import {DEFAULT_SONG_SECONDS,SINGER_FALLBACK,SINGER_LOAD_MS} from './songs'
 
 export type RestingFlow='idle'|'prepare_failed'|'ready'|'stop_failed'|'finish_failed'|'finished'
 export type BandFlow=RestingFlow|'disconnected'|'preparing'|'playing'|'stopping'|'finishing'
 type BandAction='connect'|'disconnect'|'prepare'|'play'|'stop'|'finish'
 
-const DRUM='0001',PIANO='0002',GUITAR='0003',GUITAR_ROBOT='0004',SINGER='0005',ACTION_006='0006',BROADCAST='FFFF'
-const ALL_DEVICES=[DRUM,PIANO,GUITAR,GUITAR_ROBOT,SINGER,ACTION_006]
+const BROADCAST='FFFF'
 // 以下间隔来自现场实测：跨地址少于 300 ms、吉他机器人重发少于 150 ms 时 WSN-31 会丢包。
 const CROSS_ADDRESS_GAP=300
 const SEND_COUNT=3
@@ -22,12 +23,12 @@ const STEP_DELAY=1000
 const SONG_END_DELAY=1000
 const NEXT_SONG_DELAY=5000
 const WATCH_INTERVAL=200
-// 时长必须长过进奏阶段（最晚约 11 秒发完全部指令）。
-export const MIN_SONG_SECONDS=15
+// 时长必须长过进奏阶段：进奏点之后还要约 2 秒才发完全部指令。
+const MIN_SONG_SECONDS=15
+const ENTRY_MARGIN_SECONDS=5
 
 const BAUD_KEY='wm-band-baud'
-const FLOW_KEY='wm-band-flow'
-const DURATION_KEY='wm-band-durations'
+const BAND_KEY='wm-band-id'
 export const RESTING_FLOWS:readonly RestingFlow[]=['idle','prepare_failed','ready','stop_failed','finish_failed','finished']
 export const FLOW_LABELS:Record<BandFlow,string>={disconnected:'未连接',idle:'未准备',preparing:'准备中',prepare_failed:'准备失败，请重试',ready:'准备就绪',playing:'演奏中',stopping:'停止中',stop_failed:'需要停止',finishing:'结束处理中',finish_failed:'结束失败，请重试',finished:'已结束'}
 const TRANSITIONS:Record<BandFlow,readonly BandFlow[]>={
@@ -53,27 +54,32 @@ const ALLOWED:Record<BandAction,readonly BandFlow[]>={
 }
 const isResting=(value:unknown):value is RestingFlow=>RESTING_FLOWS.includes(value as RestingFlow)
 
-const savedFlow=localStorage.getItem(FLOW_KEY)
+const savedBand=localStorage.getItem(BAND_KEY)
+const initialProfile=BANDS.find(item=>item.id===savedBand)??BANDS[0]
+function loadRecovery(key:string):RestingFlow{const saved=localStorage.getItem(key);return isResting(saved)?saved:'idle'}
 const savedBaud=Number(localStorage.getItem(BAUD_KEY))
 export const band=reactive({
+  id:initialProfile.id as BandId,
   flow:'disconnected' as BandFlow,
   // 断线或刷新后要恢复到的状态：演奏中断开就必须先停止，准备中断开就要重新准备。
-  recovery:(isResting(savedFlow)?savedFlow:'idle') as RestingFlow,
+  recovery:loadRecovery(initialProfile.flowKey),
   mode:null as LinkMode|null,
   linking:false,
   baud:savedBaud>0?savedBaud:9600,
-  songId:BAND_SONGS[0].id,
+  songId:initialProfile.songs[0].id,
   error:'',
   startedAt:0, // 本首开始时间，仅在「演奏中」有效
   nextAt:0, // 自动播放下一首的时刻，0 表示没有在等待
 })
+export const bandProfile=computed(()=>BANDS.find(item=>item.id===band.id)??BANDS[0])
+const findSong=(id:string)=>bandProfile.value.songs.find(item=>item.id===id)
 export const bandLog=ref<{id:number;time:string;text:string;bad:boolean}[]>([])
 export const bandQueue=ref<{key:number;songId:string}[]>([])
-function loadDurations():Record<string,number>{
-  try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(DURATION_KEY)||'{}')).filter((row):row is [string,number]=>typeof row[1]==='number'&&row[1]>=MIN_SONG_SECONDS))}
+function loadDurations(key:string):Record<string,number>{
+  try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(key)||'{}')).filter((row):row is [string,number]=>typeof row[1]==='number'&&row[1]>=MIN_SONG_SECONDS))}
   catch{return {}}
 }
-const durations=ref(loadDurations())
+const durations=ref(loadDurations(initialProfile.durationKey))
 export const bandConnected=computed(()=>band.mode!==null)
 // 这些状态下设备可能还在动，不允许退出登录，导航上也会提示。
 export const bandActive=computed(()=>band.nextAt>0||['preparing','playing','stopping','stop_failed','finishing'].includes(band.flow))
@@ -96,7 +102,7 @@ function recoveryFor(flow:BandFlow):RestingFlow{
   if(flow==='finishing')return 'finish_failed'
   return isResting(flow)?flow:'idle'
 }
-function saveRecovery(flow:RestingFlow){band.recovery=flow;localStorage.setItem(FLOW_KEY,flow)}
+function saveRecovery(flow:RestingFlow){band.recovery=flow;localStorage.setItem(bandProfile.value.flowKey,flow)}
 function moveTo(next:BandFlow){
   if(!TRANSITIONS[band.flow].includes(next))throw new Error(`非法状态转换：${band.flow} → ${next}`)
   band.flow=next
@@ -108,6 +114,22 @@ export function canBand(action:BandAction){
   return !band.linking&&(action==='connect'?!bandConnected.value:bandConnected.value)&&ALLOWED[action].includes(band.flow)
 }
 
+// 两支乐队的设备地址不同，只允许在未连接时切换；流程状态和歌曲时长各存各的。
+export const canSwitchBand=computed(()=>band.flow==='disconnected'&&!band.linking)
+export function switchBand(id:BandId){
+  if(!canSwitchBand.value||id===band.id)return
+  newRun()
+  band.id=id
+  const profile=bandProfile.value
+  band.recovery=loadRecovery(profile.flowKey)
+  band.songId=profile.songs[0].id
+  band.error=''
+  bandQueue.value=[]
+  durations.value=loadDurations(profile.durationKey)
+  localStorage.setItem(BAND_KEY,id)
+  log(`已切换到${profile.name}`)
+}
+
 const send=(address:string,command:string)=>writePacket(address,`${command}\n`)
 // 重发途中流程被停止时立刻放弃剩余的包，避免停止之后又补发一条节奏指令。
 async function sendRepeated(current:()=>boolean,address:string,command:string,gap=SEND_GAP){
@@ -115,6 +137,17 @@ async function sendRepeated(current:()=>boolean,address:string,command:string,ga
     if(attempt){await sleep(gap);if(!current())throw new Error('流程已取消')}
     await send(address,command)
   }
+}
+
+// 逐个地址停止，流程中途被取代时返回 false。
+async function stopEach(current:()=>boolean){
+  for(const [index,address] of bandProfile.value.finishAddresses.entries()){
+    if(index)await sleep(CROSS_ADDRESS_GAP)
+    if(!current())return false
+    await sendRepeated(current,address,'stop',GUITAR_ROBOT_GAP)
+    log(`设备 ${address}：停止演奏`)
+  }
+  return true
 }
 
 export async function connectBand(){
@@ -126,7 +159,7 @@ export async function connectBand(){
   try{
     band.mode=await openLink(baud,()=>log('Web Serial 连接失败，改用 WebUSB'))
     localStorage.setItem(BAUD_KEY,String(baud))
-    log(`${band.mode==='webusb'?'USB':'串口'}已连接：${baud}，8N1`)
+    log(`${bandProfile.value.name}：${band.mode==='webusb'?'USB':'串口'}已连接：${baud}，8N1`)
     moveTo(band.recovery)
   }catch(error){
     if((error as Error)?.name==='NotFoundError')log('未选择设备')
@@ -181,19 +214,27 @@ async function runFlow(start:BandFlow,done:BandFlow|null,failed:BandFlow|null,jo
 export async function prepareBand(){
   if(!canBand('prepare'))return
   await runFlow('preparing','ready','prepare_failed',async current=>{
-    await send(GUITAR_ROBOT,'ARMS_OFF')
+    const {drum,piano,guitarRobot,seatSong}=bandProfile.value
+    if(seatSong){
+      await send(drum,seatSong)
+      log(`架子鼓：${seatSong} ${findSong(seatSong)?.name??''}`)
+      await sleep(CROSS_ADDRESS_GAP)
+      if(!current())return
+    }
+    await send(guitarRobot,'ARMS_OFF')
     log('吉他机器人：ARMS_OFF')
     await sleep(STEP_DELAY)
     if(!current())return
-    await send(PIANO,'PREPARE')
+    await send(piano,'PREPARE')
     log('钢琴机器人：PREPARE')
   })
 }
 
 export async function playBand(){
   if(!canBand('play'))return
-  const song=BAND_SONGS.find(item=>item.id===band.songId)
+  const song=findSong(band.songId)
   if(!song){fail(new Error(`歌曲 ${band.songId} 缺少配置`));return}
+  const {drum,piano,guitar,guitarRobot,singer,steadyEntry}=bandProfile.value
   // 鼓在 T=0 发送，其余设备至少晚一个跨地址间隔，否则会丢包。
   const entryAt=Math.max(song.delay,CROSS_ADDRESS_GAP)
   const singerSong=song.singerSong??song.id
@@ -204,28 +245,32 @@ export async function playBand(){
   // 发送出错时也停在「演奏中」等待人工停止，不会自动切歌。
   const ended=await runFlow('playing',null,null,async current=>{
     band.startedAt=Date.now()
-    await send(DRUM,song.id)
+    const origin=performance.now()
+    await send(drum,song.id)
     if(!current())return
-    log(`架子鼓：歌曲 ${song.id}（其余设备 ${seconds(entryAt)} 秒进）`)
-    // 各曲 delay 沿用原控制页「逐步等待 + 每步后静默 300 ms」的节拍，
-    // 改成绝对时间轴会让钢琴和吉他整体提前约 0.3 秒，需要重新校准曲目表。
-    await sleep(singerAt)
-    if(!current())return
-    await send(SINGER,`sing:${singerSong}`)
-    log(`歌手：sing:${singerSong}（${seconds(singerAt)} 秒发出，提前载入动作）`)
-    await sleep(CROSS_ADDRESS_GAP)
-    await sleep(entryAt-singerAt)
-    if(!current())return
-    await sendRepeated(current,PIANO,`BPM ${Number(song.bpm)}`)
-    log(`钢琴机器人：${song.bpm} BPM`)
-    await sleep(CROSS_ADDRESS_GAP)
-    if(!current())return
-    await sendRepeated(current,GUITAR_ROBOT,song.bpm,GUITAR_ROBOT_GAP)
-    log(`吉他机器人：${song.bpm} BPM`)
-    await sleep(CROSS_ADDRESS_GAP*2)
-    if(!current())return
-    await sendRepeated(current,GUITAR,song.bpm)
-    log(`吉他设备：${song.bpm} BPM`)
+    log(`架子鼓：歌曲 ${song.id}（${song.drumOnly?'只发架子鼓':`其余设备 ${seconds(entryAt)} 秒进`}）`)
+    if(!song.drumOnly){
+      // steadyEntry 扣掉之前各步的发送耗时，让钢琴准点进奏。
+      // 宇树各曲 delay 则沿用原控制页「逐步等待 + 每步后静默 300 ms」的节拍，
+      // 改成绝对时间轴会让钢琴和吉他整体提前约 0.3 秒，需要重新校准曲目表。
+      await sleep(steadyEntry?origin+singerAt-performance.now():singerAt)
+      if(!current())return
+      await send(singer,`sing:${singerSong}`)
+      log(`歌手：sing:${singerSong}（${seconds(singerAt)} 秒发出，提前载入动作）`)
+      await sleep(CROSS_ADDRESS_GAP)
+      await sleep(steadyEntry?origin+entryAt-performance.now():entryAt-singerAt)
+      if(!current())return
+      await sendRepeated(current,piano,`BPM ${Number(song.bpm)}`)
+      log(`钢琴机器人：${song.bpm} BPM`)
+      await sleep(CROSS_ADDRESS_GAP)
+      if(!current())return
+      await sendRepeated(current,guitarRobot,song.bpm,GUITAR_ROBOT_GAP)
+      log(`吉他机器人：${song.bpm} BPM`)
+      await sleep(steadyEntry?CROSS_ADDRESS_GAP:CROSS_ADDRESS_GAP*2)
+      if(!current())return
+      await sendRepeated(current,guitar,song.bpm)
+      log(`吉他设备：${song.bpm} BPM`)
+    }
     while(Date.now()-band.startedAt<songDuration(song.id)*1000){
       await sleep(WATCH_INTERVAL)
       if(!current())return
@@ -236,16 +281,18 @@ export async function playBand(){
   if(ended)await stopBand(true)
 }
 
-export const songDuration=(id:string)=>durations.value[id]??BAND_SONGS.find(item=>item.id===id)?.duration??DEFAULT_SONG_SECONDS
+const minSongSeconds=(id:string)=>Math.max(MIN_SONG_SECONDS,Math.ceil((findSong(id)?.delay??0)/1000)+ENTRY_MARGIN_SECONDS)
+export const songDuration=(id:string)=>durations.value[id]??findSong(id)?.duration??DEFAULT_SONG_SECONDS
 export const hasCustomDuration=(id:string)=>id in durations.value
 // seconds 为 null 时恢复默认；返回错误说明，成功返回空字符串。
 export function setSongDuration(id:string,seconds:number|null){
-  const target=seconds??BAND_SONGS.find(item=>item.id===id)?.duration??DEFAULT_SONG_SECONDS
-  if(!(target>=MIN_SONG_SECONDS&&target<=3600))return `时长应在 ${MIN_SONG_SECONDS} 秒到 60 分钟之间`
+  const target=seconds??findSong(id)?.duration??DEFAULT_SONG_SECONDS
+  const min=minSongSeconds(id)
+  if(!(target>=min&&target<=3600))return `这首歌的时长应在 ${min} 秒到 60 分钟之间`
   if(band.flow==='playing'&&band.songId===id&&target*1000<Date.now()-band.startedAt-WATCH_INTERVAL*5)return '当前已经播放超过这个时长'
   if(seconds===null)delete durations.value[id]
   else durations.value[id]=seconds
-  localStorage.setItem(DURATION_KEY,JSON.stringify(durations.value))
+  localStorage.setItem(bandProfile.value.durationKey,JSON.stringify(durations.value))
   return ''
 }
 // 操作员确认歌曲刚放完：记下时长，随后由演奏流程自动停止并接着播放列表。
@@ -288,6 +335,7 @@ async function playNextSong(){
 export async function stopBand(playNext=false){
   if(!canBand('stop'))return
   const stopped=await runFlow('stopping','ready','stop_failed',async current=>{
+    if(!bandProfile.value.broadcastStop){await stopEach(current);return}
     await sendRepeated(current,BROADCAST,'stop')
     log('所有设备：停止演奏')
   })
@@ -297,19 +345,15 @@ export async function stopBand(playNext=false){
 export async function finishBand(){
   if(!canBand('finish'))return
   await runFlow('finishing','finished','finish_failed',async current=>{
-    for(const [index,address] of ALL_DEVICES.entries()){
-      if(index)await sleep(CROSS_ADDRESS_GAP)
-      if(!current())return
-      await sendRepeated(current,address,'stop',GUITAR_ROBOT_GAP)
-      log(`设备 ${address}：停止演奏`)
-    }
+    const {piano,guitarRobot}=bandProfile.value
+    if(!await stopEach(current))return
     await sleep(STEP_DELAY)
     if(!current())return
-    await send(PIANO,'RETURN')
+    await send(piano,'RETURN')
     log('钢琴机器人：RETURN')
     await sleep(STEP_DELAY)
     if(!current())return
-    await send(GUITAR_ROBOT,'ARMS_ON')
+    await send(guitarRobot,'ARMS_ON')
     log('吉他机器人：ARMS_ON')
   })
 }

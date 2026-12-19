@@ -1,9 +1,10 @@
-// 乐队曲目表。编号就是发给架子鼓（0001）的曲目号，改动前先核对鼓机曲库。
+// 宇树乐队曲目表（智元乐队在 agibot-songs.ts）。编号就是发给架子鼓（0001）的曲目号，改动前先核对鼓机曲库。
 // bpm：钢琴和吉他共用的节奏；delay：进奏时间（毫秒，从点击「开始演奏」算起）；
 // singerSong：歌手改唱另一条动作时填写，不写就用自己的编号；
+// drumOnly：只发给架子鼓，其余设备不动；
 // duration：歌曲时长（秒，从点击「开始演奏」算起），播放列表靠它判断放完，
 // 不写就用 DEFAULT_SONG_SECONDS，页面上单独设置的时长优先。
-export type BandSong={id:string;name:string;bpm:string;delay:number;singerSong?:string;duration?:number}
+export type BandSong={id:string;name:string;bpm:string;delay:number;singerSong?:string;drumOnly?:boolean;duration?:number}
 
 export const DEFAULT_SONG_SECONDS=300
 
@@ -97,7 +98,7 @@ export const BAND_SONGS:readonly BandSong[]=[
   {id:'118',name:'乐队介绍',bpm:'100',delay:8000},
 ]
 
-// 歌手（0005）收到 sing:<编号> 后要先起进程并解析动作文件，这里是各动作的实测载入耗时（毫秒），
+// 歌手（宇树 0005、智元 0055）收到 sing:<编号> 后要先起进程并解析动作文件，这里是各动作的实测载入耗时（毫秒），
 // 指令按它提前发送，动作才能落在进奏点。没录动作的编号，机器人会回退播 000。
 export const SINGER_FALLBACK='000'
 export const SINGER_LOAD_MS:Readonly<Record<string,number>>={'001':1700,'022':5100,'099':4400,'000':6600}

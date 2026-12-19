@@ -2,9 +2,9 @@
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {Check,CircleStop,Flag,Info,ListEnd,ListMusic,ListStart,ListVideo,LoaderCircle,Music,Play,Plug,Radio,ScrollText,Search,SkipForward,Trash2,TriangleAlert,Unplug,Wand2,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
-import {BAND_SONGS} from '../band/songs'
+import {BANDS} from '../band/bands'
 import {isAndroid,linkSupported} from '../band/link'
-import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandQueue,canBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,hasCustomDuration,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,unqueueSong} from '../band/show'
+import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandProfile,bandQueue,canBand,canSwitchBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,hasCustomDuration,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,switchBand,unqueueSong} from '../band/show'
 import type {RestingFlow} from '../band/show'
 
 // 乐队控制不经过后端：浏览器通过 USB 无线模块直接给乐队设备发指令。
@@ -21,14 +21,14 @@ const confirm=ref<Confirm|null>(null)
 const query=ref('')
 const logBox=ref<HTMLElement>()
 
-const song=computed(()=>BAND_SONGS.find(item=>item.id===band.songId)??BAND_SONGS[0])
-const songs=computed(()=>{const key=query.value.trim().toLowerCase();return BAND_SONGS.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
+const song=computed(()=>bandProfile.value.songs.find(item=>item.id===band.songId)??bandProfile.value.songs[0])
+const songs=computed(()=>{const key=query.value.trim().toLowerCase();return bandProfile.value.songs.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
 const songLocked=computed(()=>['preparing','playing','stopping','stop_failed','finishing','finish_failed'].includes(band.flow))
 const flowTone=computed(()=>band.flow==='ready'||band.flow==='finished'?'online':band.flow.endsWith('_failed')?'bad':band.flow==='idle'||band.flow==='disconnected'?'offline':'stale')
 // 播放进度与播放列表
 const nowMs=ref(Date.now())
 const clock=setInterval(()=>{nowMs.value=Date.now()},250)
-const songName=(id:string)=>BAND_SONGS.find(item=>item.id===id)?.name??id
+const songName=(id:string)=>bandProfile.value.songs.find(item=>item.id===id)?.name??id
 const formatTime=(seconds:number)=>`${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`
 const elapsed=computed(()=>band.flow==='playing'?Math.max(0,(nowMs.value-band.startedAt)/1000):0)
 const duration=computed(()=>songDuration(band.songId))
@@ -36,7 +36,7 @@ const played=computed(()=>Math.min(elapsed.value,duration.value))
 const nextIn=computed(()=>band.nextAt?Math.max(1,Math.ceil((band.nextAt-nowMs.value)/1000)):0)
 const durationDraft=ref(''),durationError=ref('')
 function syncDuration(){durationDraft.value=formatTime(duration.value);durationError.value=''}
-watch([()=>band.songId,duration],syncDuration,{immediate:true})
+watch([()=>band.id,()=>band.songId,duration],syncDuration,{immediate:true})
 function saveDuration(){
   const text=durationDraft.value.trim().replace('：',':')
   if(!text){durationError.value=setSongDuration(band.songId,null);if(!durationError.value)syncDuration();return}
@@ -73,8 +73,8 @@ const unsupported=computed(()=>{
     :`浏览器只在本机地址或 HTTPS 页面开放 USB。WonderMeet 装在插着无线模块的这台电脑上时，请改用 http://localhost:${location.port||'80'} 打开。`
 })
 
-function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。继续后将执行准备动作。',action:'开始准备',run:prepareBand}}
-function askFinish(){cancelNextSong();confirm.value={title:'确认结束',message:'将停止全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
+function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。'+bandProfile.value.prepareNote,action:'开始准备',run:prepareBand}}
+function askFinish(){cancelNextSong();confirm.value={title:'确认结束',message:'将停止'+bandProfile.value.name+'的全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
 function onRestore(event:Event){
   const select=event.target as HTMLSelectElement,next=select.value as RestingFlow
   select.value=band.flow
@@ -90,7 +90,7 @@ onMounted(scrollLog)
 
 <template>
   <div class="page-heading">
-    <div><h1>乐队控制</h1></div>
+    <div class="band-title"><h1>乐队控制</h1><div class="band-switch" role="group" aria-label="选择乐队"><button v-for="item in BANDS" :key="item.id" :class="{active:item.id===band.id}" :aria-pressed="item.id===band.id" :disabled="!canSwitchBand&&item.id!==band.id" :title="canSwitchBand||item.id===band.id?'':'断开连接后才能切换乐队'" @click="switchBand(item.id)">{{item.name}}</button></div></div>
     <div class="heading-actions">
       <button v-if="!bandConnected" class="button primary" :disabled="!canBand('connect')||!linkSupported" @click="connectBand"><LoaderCircle v-if="band.linking" class="spinning" :size="18"/><Plug v-else :size="18"/>{{band.linking?'正在连接':'连接设备'}}</button>
       <button v-else class="button secondary" :disabled="!canBand('disconnect')" :title="canBand('disconnect')?'':'请先结束演出再断开'" @click="disconnectBand"><Unplug :size="18"/>断开连接</button>
@@ -110,7 +110,7 @@ onMounted(scrollLog)
         <div class="now-song">
           <span class="stat-icon mint"><Music :size="21"/></span>
           <div class="now-name"><small>{{band.flow==='playing'?'正在演奏':'当前歌曲'}}</small><strong>{{song.name}}</strong></div>
-          <dl><div><dt>编号</dt><dd>{{song.id}}</dd></div><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></dl>
+          <dl><div><dt>编号</dt><dd>{{song.id}}</dd></div><div v-if="song.drumOnly"><dt>设备</dt><dd>仅架子鼓</dd></div><template v-else><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></template></dl>
           <div class="song-progress" :class="{live:band.flow==='playing'}">
             <div class="progress-track" role="progressbar" aria-label="播放进度" aria-valuemin="0" :aria-valuemax="duration" :aria-valuenow="Math.floor(played)" :aria-valuetext="`已播放 ${formatTime(played)}，共 ${formatTime(duration)}`"><i :style="{transform:`scaleX(${played/duration})`}"></i></div>
             <div class="progress-time"><span>{{formatTime(played)}}</span><span v-if="band.flow==='playing'">剩余 {{formatTime(Math.ceil(duration-played))}}</span><span>{{formatTime(duration)}}</span></div>
@@ -165,7 +165,7 @@ onMounted(scrollLog)
         <label class="search-box"><Search :size="17"/><input v-model="query" placeholder="搜索编号或歌名" aria-label="搜索歌曲"/></label>
       </div>
       <div class="song-list">
-        <button v-for="item in songs" :key="item.id" class="song-item" :class="{active:item.id===band.songId}" :aria-pressed="item.id===band.songId" :aria-disabled="songLocked" @click="songLocked||(band.songId=item.id)" @contextmenu.prevent="openMenu(item.id,$event)"><span>{{item.id}}</span><strong>{{item.name}}</strong><small>{{item.bpm}} BPM</small></button>
+        <button v-for="item in songs" :key="item.id" class="song-item" :class="{active:item.id===band.songId}" :aria-pressed="item.id===band.songId" :aria-disabled="songLocked" @click="songLocked||(band.songId=item.id)" @contextmenu.prevent="openMenu(item.id,$event)"><span>{{item.id}}</span><strong>{{item.name}}</strong><small>{{item.drumOnly?'仅架子鼓':`${item.bpm} BPM`}}</small></button>
         <div v-if="!songs.length" class="empty-search"><Search :size="28"/><p>没有找到匹配的歌曲</p><button class="text-button" @click="query=''">清空搜索</button></div>
       </div>
     </section>
@@ -185,6 +185,12 @@ onMounted(scrollLog)
 
 <style scoped>
 .band-notice{margin-bottom:18px}
+.band-title{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px}
+.band-switch{display:flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:11px;background:#fff}
+.band-switch button{min-height:34px;padding:0 14px;border-radius:8px;font-size:13px;color:#607781}
+.band-switch button:not(:disabled):hover{color:#12856f}
+.band-switch button.active{background:#e8f8f2;color:#12856f;font-weight:600}
+.band-switch button:disabled{opacity:.45;cursor:not-allowed}
 .form-info p{font-size:12px;line-height:1.7}
 .band-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
 .band-column{display:grid;gap:18px;min-width:0}
