@@ -32,6 +32,7 @@ const songName=(id:string)=>BAND_SONGS.find(item=>item.id===id)?.name??id
 const formatTime=(seconds:number)=>`${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`
 const elapsed=computed(()=>band.flow==='playing'?Math.max(0,(nowMs.value-band.startedAt)/1000):0)
 const duration=computed(()=>songDuration(band.songId))
+const played=computed(()=>Math.min(elapsed.value,duration.value))
 const nextIn=computed(()=>band.nextAt?Math.max(1,Math.ceil((band.nextAt-nowMs.value)/1000)):0)
 const durationDraft=ref(''),durationError=ref('')
 function syncDuration(){durationDraft.value=formatTime(duration.value);durationError.value=''}
@@ -110,9 +111,12 @@ onMounted(scrollLog)
           <span class="stat-icon mint"><Music :size="21"/></span>
           <div class="now-name"><small>{{band.flow==='playing'?'正在演奏':'当前歌曲'}}</small><strong>{{song.name}}</strong></div>
           <dl><div><dt>编号</dt><dd>{{song.id}}</dd></div><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></dl>
+          <div class="song-progress" :class="{live:band.flow==='playing'}">
+            <div class="progress-track" role="progressbar" aria-label="播放进度" aria-valuemin="0" :aria-valuemax="duration" :aria-valuenow="Math.floor(played)" :aria-valuetext="`已播放 ${formatTime(played)}，共 ${formatTime(duration)}`"><i :style="{transform:`scaleX(${played/duration})`}"></i></div>
+            <div class="progress-time"><span>{{formatTime(played)}}</span><span v-if="band.flow==='playing'">剩余 {{formatTime(Math.ceil(duration-played))}}</span><span>{{formatTime(duration)}}</span></div>
+          </div>
         </div>
         <div class="song-time">
-          <div v-if="band.flow==='playing'" class="time-row"><span>已播放 {{formatTime(elapsed)}} / {{formatTime(duration)}}</span><progress :value="Math.min(elapsed,duration)" :max="duration" aria-label="播放进度"></progress></div>
           <div class="time-row"><label>歌曲时长<input v-model="durationDraft" placeholder="分:秒" maxlength="6" :aria-invalid="!!durationError" @change="saveDuration"/></label><button v-if="band.flow==='playing'&&!hasCustomDuration(band.songId)" class="button secondary" @click="songEnded"><Check :size="16"/>刚放完，记录时长</button><small v-else-if="!hasCustomDuration(band.songId)">默认时长</small></div>
           <p v-if="durationError" class="form-error" role="alert">{{durationError}}</p>
         </div>
@@ -200,11 +204,11 @@ onMounted(scrollLog)
 .flow-actions .button{min-height:50px;font-size:14px}
 .song-time{display:grid;gap:8px;margin-top:12px;font-size:12px;color:#607781}
 .time-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-height:36px}
-.time-row>span{font-variant-numeric:tabular-nums}
-.time-row progress{flex:1;min-width:80px;height:6px;border:0;border-radius:3px;overflow:hidden;appearance:none;background:#e6eff0}
-.time-row progress::-webkit-progress-bar{background:#e6eff0}
-.time-row progress::-webkit-progress-value{background:#19b99c}
-.time-row progress::-moz-progress-bar{background:#19b99c}
+.song-progress{flex:1 0 100%}
+.progress-track{height:8px;border-radius:4px;overflow:hidden;background:#e0ecea}
+.progress-track i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#19b99c,#278fea);transform-origin:left}
+.live .progress-track i{transition:transform .25s linear}
+.progress-time{display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:#607781;font-variant-numeric:tabular-nums}
 .time-row label{display:flex;align-items:center;gap:8px}
 .time-row input{width:76px;height:36px;padding:0 10px;border:1px solid #e2eaee;border-radius:8px;background:#fbfdfe;color:#536f7b;font-size:13px}
 .time-row .button{min-height:36px;padding:6px 12px}
