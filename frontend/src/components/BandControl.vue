@@ -4,7 +4,7 @@ import {Check,CircleStop,Flag,Info,ListEnd,ListMusic,ListStart,ListVideo,LoaderC
 import Modal from './Modal.vue'
 import {BAND_SONGS} from '../band/songs'
 import {isAndroid,linkSupported} from '../band/link'
-import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandQueue,canBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,unqueueSong} from '../band/show'
+import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandQueue,canBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,hasCustomDuration,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,unqueueSong} from '../band/show'
 import type {RestingFlow} from '../band/show'
 
 // 乐队控制不经过后端：浏览器通过 USB 无线模块直接给乐队设备发指令。
@@ -34,11 +34,11 @@ const elapsed=computed(()=>band.flow==='playing'?Math.max(0,(nowMs.value-band.st
 const duration=computed(()=>songDuration(band.songId))
 const nextIn=computed(()=>band.nextAt?Math.max(1,Math.ceil((band.nextAt-nowMs.value)/1000)):0)
 const durationDraft=ref(''),durationError=ref('')
-function syncDuration(){durationDraft.value=duration.value?formatTime(duration.value):'';durationError.value=''}
+function syncDuration(){durationDraft.value=formatTime(duration.value);durationError.value=''}
 watch([()=>band.songId,duration],syncDuration,{immediate:true})
 function saveDuration(){
   const text=durationDraft.value.trim().replace('：',':')
-  if(!text){durationError.value=setSongDuration(band.songId,null);return}
+  if(!text){durationError.value=setSongDuration(band.songId,null);if(!durationError.value)syncDuration();return}
   const match=/^(?:(\d{1,2}):)?(\d{1,4})$/.exec(text)
   if(!match||(match[1]&&Number(match[2])>59)){durationError.value='请按 分:秒 填写，例如 3:45';return}
   durationError.value=setSongDuration(band.songId,Number(match[1]??0)*60+Number(match[2]))
@@ -112,8 +112,8 @@ onMounted(scrollLog)
           <dl><div><dt>编号</dt><dd>{{song.id}}</dd></div><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></dl>
         </div>
         <div class="song-time">
-          <div v-if="band.flow==='playing'" class="time-row"><span>已播放 {{formatTime(elapsed)}}<template v-if="duration"> / {{formatTime(duration)}}</template></span><progress v-if="duration" :value="Math.min(elapsed,duration)" :max="duration" aria-label="播放进度"></progress></div>
-          <div class="time-row"><label>歌曲时长<input v-model="durationDraft" placeholder="分:秒" maxlength="6" :aria-invalid="!!durationError" @change="saveDuration"/></label><button v-if="band.flow==='playing'&&!duration" class="button secondary" @click="songEnded"><Check :size="16"/>刚放完，记录时长</button><small v-else-if="!duration">未设时长时不会自动停止和切歌</small></div>
+          <div v-if="band.flow==='playing'" class="time-row"><span>已播放 {{formatTime(elapsed)}} / {{formatTime(duration)}}</span><progress :value="Math.min(elapsed,duration)" :max="duration" aria-label="播放进度"></progress></div>
+          <div class="time-row"><label>歌曲时长<input v-model="durationDraft" placeholder="分:秒" maxlength="6" :aria-invalid="!!durationError" @change="saveDuration"/></label><button v-if="band.flow==='playing'&&!hasCustomDuration(band.songId)" class="button secondary" @click="songEnded"><Check :size="16"/>刚放完，记录时长</button><small v-else-if="!hasCustomDuration(band.songId)">默认时长</small></div>
           <p v-if="durationError" class="form-error" role="alert">{{durationError}}</p>
         </div>
         <div class="flow-actions">
@@ -122,7 +122,7 @@ onMounted(scrollLog)
           <button class="button danger-button" :disabled="!canBand('stop')" @click="stopBand()"><CircleStop :size="18"/>停止演奏</button>
           <button class="button secondary" :disabled="!canBand('finish')" @click="askFinish"><Flag :size="18"/>结束演出</button>
         </div>
-        <div class="form-info" :class="{warning:recoveryNote}"><Info :size="17"/><p>{{recoveryNote||'状态只表示指令已发出，设备不会回传结果。设了时长的歌放完会自动停止，其余请手动点「停止演奏」。'}}</p></div>
+        <div class="form-info" :class="{warning:recoveryNote}"><Info :size="17"/><p>{{recoveryNote||'状态只表示指令已发出，设备不会回传结果。到歌曲时长后会自动停止，也可以随时点「停止演奏」。'}}</p></div>
       </section>
 
       <section class="band-card queue-card" aria-labelledby="band-queue-title">
@@ -131,7 +131,7 @@ onMounted(scrollLog)
           <div v-if="bandQueue.length" class="queue-tools"><button v-if="band.flow==='playing'" class="text-button" @click="stopBand(true)"><SkipForward :size="15"/>切到下一首</button><button class="text-button danger" @click="clearQueue"><Trash2 :size="15"/>清空</button></div>
         </div>
         <div v-if="nextIn" class="next-notice" role="status"><span>{{nextIn}} 秒后播放「{{songName(bandQueue[0]?.songId??'')}}」</span><button class="text-button" @click="cancelNextSong">取消</button></div>
-        <ol v-if="bandQueue.length" class="queue-list"><li v-for="(item,index) in bandQueue" :key="item.key"><span>{{index+1}}</span><strong>{{songName(item.songId)}}</strong><small :class="{missing:!songDuration(item.songId)}">{{songDuration(item.songId)?formatTime(songDuration(item.songId)!):'未设时长'}}</small><button class="icon-button" :aria-label="`移除${songName(item.songId)}`" @click="unqueueSong(item.key)"><X :size="16"/></button></li></ol>
+        <ol v-if="bandQueue.length" class="queue-list"><li v-for="(item,index) in bandQueue" :key="item.key"><span>{{index+1}}</span><strong>{{songName(item.songId)}}</strong><small>{{formatTime(songDuration(item.songId))}}</small><button class="icon-button" :aria-label="`移除${songName(item.songId)}`" @click="unqueueSong(item.key)"><X :size="16"/></button></li></ol>
         <p v-else class="queue-empty">右键点击歌曲（手机长按）即可加入。</p>
       </section>
 
@@ -216,7 +216,6 @@ onMounted(scrollLog)
 .queue-list li>span,.queue-list small{color:#8c9ca8;font-variant-numeric:tabular-nums}
 .queue-list strong{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
 .queue-list small{font-size:11px}
-.queue-list small.missing{color:#b0802a}
 .queue-empty{font-size:12px;color:var(--muted)}
 .song-menu{position:fixed;z-index:40;width:182px;padding:6px;border:1px solid var(--border);border-radius:11px;background:#fff;box-shadow:0 12px 34px #22384426}
 .song-menu p{padding:6px 10px;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

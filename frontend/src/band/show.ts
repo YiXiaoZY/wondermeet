@@ -4,7 +4,7 @@
 import {computed,reactive,ref} from 'vue'
 import {closeLink,onLinkLost,openLink,sleep,writePacket} from './link'
 import type {LinkMode} from './link'
-import {BAND_SONGS,SINGER_FALLBACK,SINGER_LOAD_MS} from './songs'
+import {BAND_SONGS,DEFAULT_SONG_SECONDS,SINGER_FALLBACK,SINGER_LOAD_MS} from './songs'
 
 export type RestingFlow='idle'|'prepare_failed'|'ready'|'stop_failed'|'finish_failed'|'finished'
 export type BandFlow=RestingFlow|'disconnected'|'preparing'|'playing'|'stopping'|'finishing'
@@ -200,7 +200,7 @@ export async function playBand(){
   const singerLead=SINGER_LOAD_MS[singerSong]??SINGER_LOAD_MS[SINGER_FALLBACK]
   const singerAt=Math.max(entryAt-singerLead,CROSS_ADDRESS_GAP)
   const seconds=(ms:number)=>(ms/1000).toFixed(1)
-  // 演奏没有完成回执，只能按歌曲时长判断放完；没设时长就一直保持「演奏中」，由操作员点停止。
+  // 演奏没有完成回执，只能按歌曲时长判断放完。
   // 发送出错时也停在「演奏中」等待人工停止，不会自动切歌。
   const ended=await runFlow('playing',null,null,async current=>{
     band.startedAt=Date.now()
@@ -226,7 +226,7 @@ export async function playBand(){
     if(!current())return
     await sendRepeated(current,GUITAR,song.bpm)
     log(`吉他设备：${song.bpm} BPM`)
-    while(Date.now()-band.startedAt<(songDuration(song.id)??Infinity)*1000){
+    while(Date.now()-band.startedAt<songDuration(song.id)*1000){
       await sleep(WATCH_INTERVAL)
       if(!current())return
     }
@@ -236,16 +236,15 @@ export async function playBand(){
   if(ended)await stopBand(true)
 }
 
-export const songDuration=(id:string)=>durations.value[id]??BAND_SONGS.find(item=>item.id===id)?.duration
-// seconds 为 null 时清除；返回错误说明，成功返回空字符串。
+export const songDuration=(id:string)=>durations.value[id]??BAND_SONGS.find(item=>item.id===id)?.duration??DEFAULT_SONG_SECONDS
+export const hasCustomDuration=(id:string)=>id in durations.value
+// seconds 为 null 时恢复默认；返回错误说明，成功返回空字符串。
 export function setSongDuration(id:string,seconds:number|null){
-  if(seconds===null){
-    delete durations.value[id]
-  }else{
-    if(!(seconds>=MIN_SONG_SECONDS&&seconds<=3600))return `时长应在 ${MIN_SONG_SECONDS} 秒到 60 分钟之间`
-    if(band.flow==='playing'&&band.songId===id&&seconds*1000<Date.now()-band.startedAt-WATCH_INTERVAL*5)return '当前已经播放超过这个时长'
-    durations.value[id]=seconds
-  }
+  const target=seconds??BAND_SONGS.find(item=>item.id===id)?.duration??DEFAULT_SONG_SECONDS
+  if(!(target>=MIN_SONG_SECONDS&&target<=3600))return `时长应在 ${MIN_SONG_SECONDS} 秒到 60 分钟之间`
+  if(band.flow==='playing'&&band.songId===id&&target*1000<Date.now()-band.startedAt-WATCH_INTERVAL*5)return '当前已经播放超过这个时长'
+  if(seconds===null)delete durations.value[id]
+  else durations.value[id]=seconds
   localStorage.setItem(DURATION_KEY,JSON.stringify(durations.value))
   return ''
 }
