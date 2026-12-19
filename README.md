@@ -160,6 +160,15 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 接口：`GET /api/v1/cameras/nvr`、`GET /api/v1/cameras/{id}/snapshot`（`image/jpeg`；录像机未配置 503，该 IP 不在录像机里 404）。
 - 排查录像机可用脚本：`scripts\probe_hik_nvr.py --scan`（找设备，不需要密码）、`--ip 192.168.1.118`（只读探测）。
 
+### 乐队控制（USB 无线模块）
+
+底部导航「乐队控制」用于宇树乐队演出：连接 → 准备 → 选歌演奏 → 停止 → 结束。它不经过后端和 MQTT，由浏览器通过 USB 无线模块（CH340 / WSN-31，默认 9600 8N1）直接给乐队设备发指令。
+
+- USB 模块要插在**打开网页的那台设备**上。浏览器只在本机地址或 HTTPS 页面开放 USB：电脑用 Chrome / Edge 打开 `http://localhost:8000`；用局域网 IP 的 HTTP 地址打开时无法连接，安卓 Chrome 需要 HTTPS。
+- 无线模块只发不收，页面状态只表示指令已发出。歌曲放完后需要手动点「停止演奏」。
+- 切换到其他页面不会中断演奏；刷新或关闭页面会断开 USB，重连后按上次状态恢复（演奏中断开的必须先停止）。
+- 曲目编号、BPM、进奏时间和歌手动作在 `frontend/src/band/songs.ts`，设备地址和发送间隔在 `frontend/src/band/show.ts`，修改后需要重新构建前端。
+
 ### 机器人视频（相机推流）
 
 接管控制台里的「前视画面」不走场馆摄像头，而是由机器人侧的独立推帧桥把 JPEG 帧推给平台；平台只在内存里保留每台设备最新一帧，多开浏览器也只占一份带宽。协议细节见 `docs/robot-camera-channel.md`。
