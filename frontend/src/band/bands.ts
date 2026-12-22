@@ -4,7 +4,7 @@ import {AGIBOT_SONGS} from './agibot-songs'
 import {BAND_SONGS} from './songs'
 import type {BandSong} from './songs'
 
-type BandId='agibot'|'agibot'
+type BandId='unitree'|'agibot'
 export type BandProfile={
   name:string
   songs:readonly BandSong[]
