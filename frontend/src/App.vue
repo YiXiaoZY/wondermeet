@@ -17,7 +17,7 @@ import RobotControl from './components/RobotControl.vue'
 import GroupControl from './components/GroupControl.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
 import BandControl from './components/BandControl.vue'
-import {bandActive,bandConnected} from './band/show'
+import {bandActive,refreshBand} from './band/show'
 
 const brandPhotos:Record<string,{src:string;alt:string}>={
   unitree:{src:unitreePhoto,alt:'宇树 G1 机器人'},
@@ -89,7 +89,7 @@ function scheduleFromRobot(robotId:string){controlId.value='';openSchedules({rob
 function closeSchedules(){scheduleOpen.value=false;scheduleSeed.value=null}
 function syncHash(){const p=window.location.hash.replace(/^#[/]/,'').split('/');const next:Tab=p[0]==='cameras'||p[0]==='band'||p[0]==='profile'?p[0]:'robots';const nextBrand=p[0]==='brands'?(p[1]||''):'';if(tab.value!==next||brandId.value!==nextBrand){search.value='';filter.value='all';listAll.value=false}tab.value=next;brandId.value=nextBrand}
 let loadSequence=0
-async function load(){const seq=++loadSequence;try{const [b,r,c]=await Promise.all([api<Brand[]>('/brands'),api<Robot[]>('/robots'),api<Camera[]>('/cameras')]);if(seq!==loadSequence)return;brands.value=b;robots.value=r;cameras.value=c;backendOnline.value=true;void api<CameraGateway>('/cameras/gateway').then(g=>{if(seq===loadSequence)cameraGateway.value=g}).catch(()=>undefined);loadNvr();error.value='';lastSync.value=new Date().toLocaleTimeString('zh-CN',{hour12:false})}catch(e){if(seq!==loadSequence)return;backendOnline.value=false;error.value=e instanceof Error?e.message:'无法连接本地服务'}finally{if(seq===loadSequence)loading.value=false}void checkBuild()}
+async function load(){const seq=++loadSequence;try{const [b,r,c]=await Promise.all([api<Brand[]>('/brands'),api<Robot[]>('/robots'),api<Camera[]>('/cameras')]);if(seq!==loadSequence)return;brands.value=b;robots.value=r;cameras.value=c;backendOnline.value=true;void api<CameraGateway>('/cameras/gateway').then(g=>{if(seq===loadSequence)cameraGateway.value=g}).catch(()=>undefined);loadNvr();error.value='';if(tab.value!=='band')void refreshBand();lastSync.value=new Date().toLocaleTimeString('zh-CN',{hour12:false})}catch(e){if(seq!==loadSequence)return;backendOnline.value=false;error.value=e instanceof Error?e.message:'无法连接本地服务'}finally{if(seq===loadSequence)loading.value=false}void checkBuild()}
 async function refreshAll(){refreshing.value=true;await load();refreshing.value=false;notify(backendOnline.value?'设备列表已更新':'本地服务连接失败，请检查后端')}
 function openAdd(){form.value={brand:brandId.value||'unitree',model:(brands.value.find(b=>b.id===(brandId.value||'unitree'))?.models[0]||''),number:'',name:'',ip:'',port:8091,zone:'主展厅',source:'real'};formError.value='';modal.value='robot'}
 function closeModal(){if(submitting.value)return;modal.value=null;formError.value=''}
@@ -110,13 +110,13 @@ async function showHistory(){historyLoading.value=true;historyError.value='';his
 function openSettings(){settingsBase.value=apiBase();settingsError.value='';modal.value='settings'}
 async function saveSettings(){settingsSaving.value=true;settingsError.value='';const old=apiBase();try{let value=settingsBase.value.trim().replace(/[/]$/,'');if(value){const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('请输入服务地址，如 http://192.168.1.10:8000');value=url.origin}localStorage.setItem('wm-api-base',value);try{await api('/health')}catch{localStorage.setItem('wm-api-base',old);throw new Error('无法连接该服务，原地址已保留。请确认服务已启动并允许跨域。')}await load();modal.value=null;notify('服务地址已保存并连接')}catch(e){settingsError.value=(e as Error).message}finally{settingsSaving.value=false}}
 function login(){const name=loginName.value.trim();if(!name){notify('请输入工作人员名称');return}userName.value=name;localStorage.setItem('wm-user',name);localStorage.removeItem('wm-logged-out');showLogin.value=false;navigate('robots')}
-function logout(){if(bandActive.value){notify('乐队还在运行，请先到「乐队控制」停止');return}localStorage.setItem('wm-logged-out','1');showLogin.value=true}
+function logout(){localStorage.setItem('wm-logged-out','1');showLogin.value=true}
 function saveProfile(){if(!profileDraft.value.trim())return;userName.value=profileDraft.value.trim().slice(0,32);localStorage.setItem('wm-user',userName.value);showProfileEdit.value=false;notify('工作人员名称已保存')}
 const buildId=(document.querySelector('script[type="module"]')?.getAttribute('src')||'').split('?')[0].split('/').pop()||''
 let buildCheckedAt=0
 async function checkBuild(){
   // 乐队的 USB 连接只存在于当前页面，自动刷新会中断演出。
-  if(bandConnected.value||!buildId||document.hidden||Date.now()-buildCheckedAt<15000)return
+  if(!buildId||document.hidden||Date.now()-buildCheckedAt<15000)return
   buildCheckedAt=Date.now()
   try{
     const health=await api<{frontend_build?:string|null}>('/health')

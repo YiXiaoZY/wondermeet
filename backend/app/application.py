@@ -5,6 +5,10 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .band.link import SerialLink
+from .band.profiles import ACTIVE_BAND
+from .band.routes import band_router
+from .band.service import BandService
 from .brands.routes import router as brand_router
 from .cameras import CameraStore, camera_router as venue_camera_router
 from .config import Settings
@@ -38,6 +42,7 @@ def create_app(
     subscriber_factory=create_subscriber,
     control_publisher=None,
     g1_ack_subscriber_factory=create_g1_ack_subscriber,
+    band_link=None,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings.from_env()
     database = Database(settings.data_dir)
@@ -58,6 +63,10 @@ def create_app(
     control = ControlService(robots, credentials, settings, view, publisher=control_publisher)
     schedules = ScheduleService(robots, control, settings, view)
     frames = FrameStore()
+    band = BandService(
+        ACTIVE_BAND, band_link or SerialLink(settings.band_port), settings.data_dir,
+        enabled=settings.control_enabled,
+    )
     g1_control = G1ControlService(
         robots, credentials, settings, view, publisher=control_publisher
     )
@@ -68,12 +77,13 @@ def create_app(
         cameras.initialize()
         credentials.initialize()
         schedules.initialize()
+        band.initialize()
 
     lifespan = application_lifespan(
         settings, initialize=initialize, ingest=ingest, subscriber_factory=subscriber_factory,
         demo=demo, poller=poller, control=control, g1_control=g1_control,
         schedules=schedules, g1_ack_subscriber_factory=g1_ack_subscriber_factory,
-        venue_video=venue_video,
+        venue_video=venue_video, band=band,
     )
     app = FastAPI(
         title='WonderMeet 本地工作台 API', version=VERSION, lifespan=lifespan
@@ -82,6 +92,7 @@ def create_app(
     app.state.control = control
     app.state.schedules = schedules
     app.state.frames = frames
+    app.state.band = band
     app.state.venue_video = venue_video
     app.state.venue_nvr = venue_nvr
     app.state.g1_control = g1_control
@@ -101,6 +112,7 @@ def create_app(
     app.include_router(robot_router(robots, view, poller.refresh, demo.update))
     app.include_router(control_router(control, zq_events))
     app.include_router(schedule_router(schedules))
+    app.include_router(band_router(band))
     app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))

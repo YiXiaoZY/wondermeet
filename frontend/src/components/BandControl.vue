@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Check,CircleStop,Flag,Info,ListEnd,ListMusic,ListStart,ListVideo,LoaderCircle,Music,Play,Plug,Radio,ScrollText,Search,SkipForward,Trash2,TriangleAlert,Unplug,Wand2,X} from 'lucide-vue-next'
+import {Check,CircleStop,Flag,Info,ListPlus,ListEnd,ListMusic,ListStart,ListVideo,LoaderCircle,Music,Play,Plug,Radio,ScrollText,Search,SkipForward,Trash2,TriangleAlert,Unplug,Wand2,X} from 'lucide-vue-next'
 import Modal from './Modal.vue'
-import {BAND} from '../band/bands'
-import {isAndroid,linkSupported} from '../band/link'
-import {FLOW_LABELS,RESTING_FLOWS,band,bandConnected,bandLog,bandQueue,canBand,cancelNextSong,clearQueue,connectBand,disconnectBand,finishBand,hasCustomDuration,markSongEnded,playBand,prepareBand,queueSong,restoreBandFlow,setSongDuration,songDuration,stopBand,unqueueSong} from '../band/show'
+import {FLOW_LABELS,RESTING_FLOWS,band,bandLog,bandNotice,bandOffline,bandReady,canBand,catalog,hasCustomDuration,runBand,sendBand,songDuration,watchBand} from '../band/show'
 import type {RestingFlow} from '../band/show'
 
-// 乐队控制不经过后端：浏览器通过 USB 无线模块直接给乐队设备发指令。
 type Confirm={title:string;message:string;action:string;danger?:boolean;run:()=>void}
 const RECOVERY_NOTES:Record<RestingFlow,string>={
   idle:'',
@@ -21,41 +18,43 @@ const confirm=ref<Confirm|null>(null)
 const query=ref('')
 const logBox=ref<HTMLElement>()
 
-const song=computed(()=>BAND.songs.find(item=>item.id===band.songId)??BAND.songs[0])
-const songs=computed(()=>{const key=query.value.trim().toLowerCase();return BAND.songs.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
-const songLocked=computed(()=>['preparing','playing','stopping','stop_failed','finishing','finish_failed'].includes(band.flow))
+const song=computed(()=>catalog.songs.find(item=>item.id===band.song_id))
+const songs=computed(()=>{const key=query.value.trim().toLowerCase();return catalog.songs.filter(item=>`${item.id} ${item.name}`.toLowerCase().includes(key))})
+const songLocked=computed(()=>!band.can.includes('select'))
 const flowTone=computed(()=>band.flow==='ready'||band.flow==='finished'?'online':band.flow.endsWith('_failed')?'bad':band.flow==='idle'||band.flow==='disconnected'?'offline':'stale')
 // 播放进度与播放列表
 const nowMs=ref(Date.now())
 const clock=setInterval(()=>{nowMs.value=Date.now()},250)
-const songName=(id:string)=>BAND.songs.find(item=>item.id===id)?.name??id
+const songName=(id:string)=>catalog.songs.find(item=>item.id===id)?.name??id
 const formatTime=(seconds:number)=>`${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`
 const elapsed=computed(()=>band.flow==='playing'?Math.max(0,(nowMs.value-band.startedAt)/1000):0)
-const duration=computed(()=>songDuration(band.songId))
+const duration=computed(()=>songDuration(band.song_id))
 const played=computed(()=>Math.min(elapsed.value,duration.value))
 const nextIn=computed(()=>band.nextAt?Math.max(1,Math.ceil((band.nextAt-nowMs.value)/1000)):0)
 const durationDraft=ref(''),durationError=ref('')
 function syncDuration(){durationDraft.value=formatTime(duration.value);durationError.value=''}
-watch([()=>band.songId,duration],syncDuration,{immediate:true})
-function saveDuration(){
+watch([()=>band.song_id,duration],syncDuration,{immediate:true})
+async function saveDuration(){
   const text=durationDraft.value.trim().replace('：',':')
-  if(!text){durationError.value=setSongDuration(band.songId,null);if(!durationError.value)syncDuration();return}
   const match=/^(?:(\d{1,2}):)?(\d{1,4})$/.exec(text)
-  if(!match||(match[1]&&Number(match[2])>59)){durationError.value='请按 分:秒 填写，例如 3:45';return}
-  durationError.value=setSongDuration(band.songId,Number(match[1]??0)*60+Number(match[2]))
+  if(text&&(!match||(match[1]&&Number(match[2])>59))){durationError.value='请按 分:秒 填写，例如 3:45';return}
+  // 清空表示恢复默认时长。
+  durationError.value=await sendBand('set_duration',{song_id:band.song_id,seconds:match?Number(match[1]??0)*60+Number(match[2]):null})
   if(!durationError.value)syncDuration()
 }
-function songEnded(){durationError.value=markSongEnded()}
+async function songEnded(){durationError.value=await sendBand('song_ended')}
 
-// 歌曲右键菜单（手机长按触发同一事件）
+// 歌曲菜单：右键，或点歌曲右侧的加号（iPhone 长按不会触发右键事件）
 const menu=ref<{songId:string;x:number;y:number}|null>(null)
 const menuBox=ref<HTMLElement>()
 function openMenu(songId:string,event:MouseEvent){
-  menu.value={songId,x:Math.max(8,Math.min(event.clientX,innerWidth-190)),y:Math.max(8,Math.min(event.clientY,innerHeight-130))}
+  const box=(event.currentTarget as HTMLElement).getBoundingClientRect()
+  const x=event.clientX||box.left,y=event.clientY||box.bottom // 键盘触发时没有坐标
+  menu.value={songId,x:Math.max(8,Math.min(x,innerWidth-190)),y:Math.max(8,Math.min(y,innerHeight-130))}
   void nextTick(()=>menuBox.value?.querySelector('button')?.focus())
 }
 function closeMenu(){menu.value=null}
-function addFromMenu(position:'next'|'last'){if(menu.value)queueSong(menu.value.songId,position);closeMenu()}
+function addFromMenu(position:'next'|'last'){if(menu.value)void runBand(position==='next'?'queue_next':'queue_last',{song_id:menu.value.songId});closeMenu()}
 function onPointerDown(event:Event){if(menu.value&&!menuBox.value?.contains(event.target as Node))closeMenu()}
 // 日志更新时会自动滚动，不能因此关掉菜单。
 function onScroll(event:Event){if(event.target!==logBox.value)closeMenu()}
@@ -63,42 +62,41 @@ function onKeydown(event:KeyboardEvent){if(event.key==='Escape')closeMenu()}
 onMounted(()=>{document.addEventListener('pointerdown',onPointerDown);document.addEventListener('keydown',onKeydown);window.addEventListener('scroll',onScroll,true);window.addEventListener('resize',closeMenu)})
 onUnmounted(()=>{clearInterval(clock);document.removeEventListener('pointerdown',onPointerDown);document.removeEventListener('keydown',onKeydown);window.removeEventListener('scroll',onScroll,true);window.removeEventListener('resize',closeMenu)})
 
-const recoveryNote=computed(()=>bandConnected.value?'':RECOVERY_NOTES[band.recovery])
-const canRestore=computed(()=>bandConnected.value&&!band.linking&&RESTING_FLOWS.includes(band.flow as RestingFlow))
-const unsupported=computed(()=>{
-  if(linkSupported)return ''
-  if(window.isSecureContext)return '当前浏览器不支持 USB 串口，请使用电脑版 Chrome / Edge，或安卓版 Chrome。'
-  return isAndroid
-    ?'浏览器只在 HTTPS 页面开放 USB，当前地址无法连接。请改用 HTTPS 地址，或在插着无线模块的电脑上操作。'
-    :`浏览器只在本机地址或 HTTPS 页面开放 USB。WonderMeet 装在插着无线模块的这台电脑上时，请改用 http://localhost:${location.port||'80'} 打开。`
-})
+const recoveryNote=computed(()=>band.connected?'':RECOVERY_NOTES[band.recovery])
+const canRestore=computed(()=>canBand('restore'))
+const baudDraft=ref(band.baud)
+watch(()=>band.baud,value=>{baudDraft.value=value})
 
-function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。'+BAND.prepareNote,action:'开始准备',run:prepareBand}}
-function askFinish(){cancelNextSong();confirm.value={title:'确认结束',message:'将停止'+BAND.name+'的全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:finishBand}}
+function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。'+catalog.prepare_note,action:'开始准备',run:()=>void runBand('prepare')}}
+function askFinish(){if(band.nextAt)void runBand('cancel_next');confirm.value={title:'确认结束',message:'将停止'+catalog.name+'的全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:()=>void runBand('finish')}}
 function onRestore(event:Event){
   const select=event.target as HTMLSelectElement,next=select.value as RestingFlow
   select.value=band.flow
   if(next===band.flow)return
-  if(next==='ready')confirm.value={title:'确认校正状态',message:'只把页面状态改为「准备就绪」，不会向机器人发送任何指令。请确认所有设备确实已经准备完成。',action:'改为准备就绪',run:()=>restoreBandFlow(next)}
-  else restoreBandFlow(next)
+  if(next==='ready')confirm.value={title:'确认校正状态',message:'只把页面状态改为「准备就绪」，不会向机器人发送任何指令。请确认所有设备确实已经准备完成。',action:'改为准备就绪',run:()=>void runBand('restore',{flow:next})}
+  else void runBand('restore',{flow:next})
 }
 function accept(){const job=confirm.value;confirm.value=null;job?.run()}
 function scrollLog(){void nextTick(()=>{if(logBox.value)logBox.value.scrollTop=logBox.value.scrollHeight})}
 watch(()=>bandLog.value.at(-1)?.id,scrollLog)
 onMounted(scrollLog)
+let unwatch=()=>{}
+onMounted(()=>{unwatch=watchBand()})
+onUnmounted(()=>unwatch())
 </script>
 
 <template>
   <div class="page-heading">
     <div><h1>乐队控制</h1></div>
     <div class="heading-actions">
-      <button v-if="!bandConnected" class="button primary" :disabled="!canBand('connect')||!linkSupported" @click="connectBand"><LoaderCircle v-if="band.linking" class="spinning" :size="18"/><Plug v-else :size="18"/>{{band.linking?'正在连接':'连接设备'}}</button>
-      <button v-else class="button secondary" :disabled="!canBand('disconnect')" :title="canBand('disconnect')?'':'请先结束演出再断开'" @click="disconnectBand"><Unplug :size="18"/>断开连接</button>
+      <button v-if="!band.connected" class="button primary" :disabled="!canBand('connect')" @click="runBand('connect',{baud:baudDraft})"><LoaderCircle v-if="band.linking" class="spinning" :size="18"/><Plug v-else :size="18"/>{{band.linking?'正在连接':'连接设备'}}</button>
+      <button v-else class="button secondary" :disabled="!canBand('disconnect')" :title="canBand('disconnect')?'':'请先结束演出再断开'" @click="runBand('disconnect')"><Unplug :size="18"/>断开连接</button>
     </div>
   </div>
 
-  <div v-if="unsupported" class="form-info warning band-notice"><TriangleAlert :size="18"/><p>{{unsupported}}</p></div>
-  <p v-if="band.error" class="form-error band-notice" role="alert">{{band.error}}</p>
+  <div v-if="bandOffline" class="form-info warning band-notice" role="alert"><TriangleAlert :size="18"/><p>{{bandOffline}}</p></div>
+  <div v-else-if="!band.enabled" class="form-info warning band-notice"><TriangleAlert :size="18"/><p>控制功能已关闭，需要在系统电脑的 .env 中开启。</p></div>
+  <p v-if="bandNotice||band.error" class="form-error band-notice" role="alert">{{bandNotice||band.error}}</p>
 
   <div class="band-layout">
     <div class="band-column">
@@ -109,44 +107,45 @@ onMounted(scrollLog)
         </div>
         <div class="now-song">
           <span class="stat-icon mint"><Music :size="21"/></span>
-          <div class="now-name"><small>{{band.flow==='playing'?'正在演奏':'当前歌曲'}}</small><strong>{{song.name}}</strong></div>
-          <dl><div><dt>编号</dt><dd>{{song.id}}</dd></div><div v-if="song.drumOnly"><dt>设备</dt><dd>仅架子鼓</dd></div><template v-else><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></template></dl>
+          <div class="now-name"><small>{{band.flow==='playing'?'正在演奏':'当前歌曲'}}</small><strong>{{song?.name??(bandReady?'未选择':'正在读取')}}</strong></div>
+          <dl v-if="song"><div><dt>编号</dt><dd>{{song.id}}</dd></div><div v-if="song.drum_only"><dt>设备</dt><dd>仅架子鼓</dd></div><template v-else><div><dt>BPM</dt><dd>{{song.bpm}}</dd></div><div><dt>进奏</dt><dd>{{song.delay/1000}} 秒</dd></div></template></dl>
           <div class="song-progress" :class="{live:band.flow==='playing'}">
-            <div class="progress-track" role="progressbar" aria-label="播放进度" aria-valuemin="0" :aria-valuemax="duration" :aria-valuenow="Math.floor(played)" :aria-valuetext="`已播放 ${formatTime(played)}，共 ${formatTime(duration)}`"><i :style="{transform:`scaleX(${played/duration})`}"></i></div>
+            <div class="progress-track" role="progressbar" aria-label="播放进度" aria-valuemin="0" :aria-valuemax="duration" :aria-valuenow="Math.floor(played)" :aria-valuetext="`已播放 ${formatTime(played)}，共 ${formatTime(duration)}`"><i :style="{transform:`scaleX(${duration?played/duration:0})`}"></i></div>
             <div class="progress-time"><span>{{formatTime(played)}}</span><span v-if="band.flow==='playing'">剩余 {{formatTime(Math.ceil(duration-played))}}</span><span>{{formatTime(duration)}}</span></div>
           </div>
         </div>
         <div class="song-time">
-          <div class="time-row"><label>歌曲时长<input v-model="durationDraft" placeholder="分:秒" maxlength="6" :aria-invalid="!!durationError" @change="saveDuration"/></label><button v-if="band.flow==='playing'&&!hasCustomDuration(band.songId)" class="button secondary" @click="songEnded"><Check :size="16"/>刚放完，记录时长</button><small v-else-if="!hasCustomDuration(band.songId)">默认时长</small></div>
+          <div class="time-row"><label>歌曲时长<input v-model="durationDraft" inputmode="text" placeholder="分:秒" maxlength="6" :aria-invalid="!!durationError" @change="saveDuration"/></label><button v-if="band.flow==='playing'&&!hasCustomDuration(band.song_id)" class="button secondary" @click="songEnded"><Check :size="16"/>刚放完，记录时长</button><small v-else-if="!hasCustomDuration(band.song_id)">默认时长</small></div>
           <p v-if="durationError" class="form-error" role="alert">{{durationError}}</p>
         </div>
         <div class="flow-actions">
           <button class="button secondary" :disabled="!canBand('prepare')" @click="askPrepare"><Wand2 :size="18"/>准备</button>
-          <button class="button primary" :disabled="!canBand('play')" @click="playBand"><Play :size="18"/>开始演奏</button>
-          <button class="button danger-button" :disabled="!canBand('stop')" @click="stopBand()"><CircleStop :size="18"/>停止演奏</button>
+          <button class="button primary" :disabled="!canBand('play')" @click="runBand('play',{song_id:band.song_id})"><Play :size="18"/>开始演奏</button>
+          <button class="button danger-button" :disabled="!canBand('stop')" @click="runBand('stop')"><CircleStop :size="18"/>停止演奏</button>
           <button class="button secondary" :disabled="!canBand('finish')" @click="askFinish"><Flag :size="18"/>结束演出</button>
         </div>
-        <div class="form-info" :class="{warning:recoveryNote}"><Info :size="17"/><p>{{recoveryNote||'状态只表示指令已发出，设备不会回传结果。到歌曲时长后会自动停止，也可以随时点「停止演奏」。'}}</p></div>
+        <div class="form-info" :class="{warning:recoveryNote}"><Info :size="17"/><p>{{recoveryNote||'状态只表示指令已发出，设备不会回传结果。到歌曲时长后会自动停止，也可以随时点「停止演奏」。锁屏或关掉网页不影响演出。'}}</p></div>
       </section>
 
       <section class="band-card queue-card" aria-labelledby="band-queue-title">
         <div class="band-card-head">
-          <div class="section-title"><ListVideo :size="18"/><h2 id="band-queue-title">播放列表</h2><span class="section-count">{{bandQueue.length}}</span></div>
-          <div v-if="bandQueue.length" class="queue-tools"><button v-if="band.flow==='playing'" class="text-button" @click="stopBand(true)"><SkipForward :size="15"/>切到下一首</button><button class="text-button danger" @click="clearQueue"><Trash2 :size="15"/>清空</button></div>
+          <div class="section-title"><ListVideo :size="18"/><h2 id="band-queue-title">播放列表</h2><span class="section-count">{{band.queue.length}}</span></div>
+          <div v-if="band.queue.length" class="queue-tools"><button v-if="band.flow==='playing'" class="text-button" @click="runBand('skip')"><SkipForward :size="15"/>切到下一首</button><button class="text-button danger" @click="runBand('clear_queue')"><Trash2 :size="15"/>清空</button></div>
         </div>
-        <div v-if="nextIn" class="next-notice" role="status"><span>{{nextIn}} 秒后播放「{{songName(bandQueue[0]?.songId??'')}}」</span><button class="text-button" @click="cancelNextSong">取消</button></div>
-        <ol v-if="bandQueue.length" class="queue-list"><li v-for="(item,index) in bandQueue" :key="item.key"><span>{{index+1}}</span><strong>{{songName(item.songId)}}</strong><small>{{formatTime(songDuration(item.songId))}}</small><button class="icon-button" :aria-label="`移除${songName(item.songId)}`" @click="unqueueSong(item.key)"><X :size="16"/></button></li></ol>
-        <p v-else class="queue-empty">右键点击歌曲（手机长按）即可加入。</p>
+        <div v-if="nextIn" class="next-notice" role="status"><span>{{nextIn}} 秒后播放「{{songName(band.queue[0]?.song_id??'')}}」</span><button class="text-button" @click="runBand('cancel_next')">取消</button></div>
+        <ol v-if="band.queue.length" class="queue-list"><li v-for="(item,index) in band.queue" :key="item.key"><span>{{index+1}}</span><strong>{{songName(item.song_id)}}</strong><small>{{formatTime(songDuration(item.song_id))}}</small><button class="icon-button" :aria-label="`移除${songName(item.song_id)}`" @click="runBand('unqueue',{key:item.key})"><X :size="16"/></button></li></ol>
+        <p v-else class="queue-empty">点歌曲右侧的加号即可加入，电脑上也可以右键歌曲。</p>
       </section>
 
       <section class="band-card" aria-labelledby="band-link-title">
         <div class="band-card-head">
           <div class="section-title"><Plug :size="18"/><h2 id="band-link-title">USB 连接</h2></div>
-          <span class="status-badge" :class="bandConnected?'online':'offline'"><span class="status-dot"></span>{{bandConnected?(band.mode==='webusb'?'已连接 · WebUSB':'已连接 · 串口'):'未连接'}}</span>
+          <span class="status-badge" :class="band.connected?'online':'offline'"><span class="status-dot"></span>{{band.connected?`已连接 · ${band.port}`:'未连接'}}</span>
         </div>
+        <p class="link-note">无线模块要插在运行 WonderMeet 的系统电脑上，手机和其他电脑打开网页即可操控。</p>
         <div class="device-form link-form">
-          <label>波特率<input v-model.number="band.baud" type="number" inputmode="numeric" min="1200" max="115200" :disabled="bandConnected||band.linking"/></label>
-          <label>校正流程状态<select :value="canRestore?band.flow:''" :disabled="!canRestore" @change="onRestore"><option v-if="!canRestore" value="">{{bandConnected?'执行中不可修改':'连接后可修改'}}</option><option v-for="item in RESTING_FLOWS" :key="item" :value="item">{{FLOW_LABELS[item]}}</option></select></label>
+          <label>波特率<input v-model.number="baudDraft" type="number" inputmode="numeric" min="1200" max="115200" :disabled="!canBand('connect')"/></label>
+          <label>校正流程状态<select :value="canRestore?band.flow:''" :disabled="!canRestore" @change="onRestore"><option v-if="!canRestore" value="">{{band.connected?'执行中不可修改':'连接后可修改'}}</option><option v-for="item in RESTING_FLOWS" :key="item" :value="item">{{FLOW_LABELS[item]}}</option></select></label>
         </div>
       </section>
 
@@ -165,8 +164,8 @@ onMounted(scrollLog)
         <label class="search-box"><Search :size="17"/><input v-model="query" placeholder="搜索编号或歌名" aria-label="搜索歌曲"/></label>
       </div>
       <div class="song-list">
-        <button v-for="item in songs" :key="item.id" class="song-item" :class="{active:item.id===band.songId}" :aria-pressed="item.id===band.songId" :aria-disabled="songLocked" @click="songLocked||(band.songId=item.id)" @contextmenu.prevent="openMenu(item.id,$event)"><span>{{item.id}}</span><strong>{{item.name}}</strong><small>{{item.drumOnly?'仅架子鼓':`${item.bpm} BPM`}}</small></button>
-        <div v-if="!songs.length" class="empty-search"><Search :size="28"/><p>没有找到匹配的歌曲</p><button class="text-button" @click="query=''">清空搜索</button></div>
+        <div v-for="item in songs" :key="item.id" class="song-item" :class="{active:item.id===band.song_id,locked:songLocked}" @contextmenu.prevent="openMenu(item.id,$event)"><button class="song-pick" :aria-pressed="item.id===band.song_id" :aria-disabled="songLocked" @click="songLocked||runBand('select',{song_id:item.id})"><span>{{item.id}}</span><strong>{{item.name}}</strong><small>{{item.drum_only?'仅架子鼓':`${item.bpm} BPM`}}</small></button><button class="icon-button" :aria-label="`把${item.name}加入播放列表`" aria-haspopup="menu" @click="openMenu(item.id,$event)"><ListPlus :size="17"/></button></div>
+        <div v-if="catalog.songs.length&&!songs.length" class="empty-search"><Search :size="28"/><p>没有找到匹配的歌曲</p><button class="text-button" @click="query=''">清空搜索</button></div>
       </div>
     </section>
   </div>
@@ -225,8 +224,9 @@ onMounted(scrollLog)
 .song-menu p{padding:6px 10px;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .song-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:38px;padding:0 10px;border-radius:8px;font-size:13px;text-align:left}
 .song-menu button:hover,.song-menu button:focus-visible{outline:none;background:#e8f8f2;color:#12856f}
-.button:disabled,.song-item[aria-disabled=true]{cursor:not-allowed}
+.button:disabled,.song-pick[aria-disabled=true]{cursor:not-allowed}
 .button:disabled{opacity:.45;transform:none;box-shadow:none}
+.link-note{margin-bottom:14px;font-size:12px;line-height:1.7;color:var(--muted)}
 .link-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .link-form label{min-width:0}
 .band-log{height:190px;overflow:auto;padding:12px 14px;border:1px solid #eef2f4;border-radius:9px;background:#fbfdfd;font-size:12px;line-height:1.8;color:#536f7b}
@@ -234,17 +234,19 @@ onMounted(scrollLog)
 .band-log time{flex:none;color:#8c9ca8;font-variant-numeric:tabular-nums}
 .band-log .bad{color:#c94c58}
 .song-list{display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:8px;max-height:640px;overflow:auto;padding:2px}
-.song-item{display:flex;align-items:center;gap:9px;min-width:0;min-height:44px;padding:8px 11px;border:1px solid #eef2f4;border-radius:9px;background:#fbfdfd;text-align:left;font-size:12px;transition:border-color .2s,background .2s}
-.song-item>span{color:#8c9ca8;font-variant-numeric:tabular-nums}
+.song-item{display:flex;align-items:center;min-width:0;border:1px solid #eef2f4;border-radius:9px;background:#fbfdfd;transition:border-color .2s,background .2s}
+.song-pick{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:44px;padding:8px 4px 8px 11px;border-radius:9px;color:inherit;text-align:left;font-size:12px}
+.song-item .icon-button{flex:none;width:44px;height:44px;color:#8c9ca8}
+.song-pick>span{color:#8c9ca8;font-variant-numeric:tabular-nums}
 .song-item strong{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
 .song-item small{flex:none;font-size:10px;color:#8c9ca8}
-.song-item[aria-disabled=true]:not(.active){opacity:.6}
+.song-item.locked:not(.active) .song-pick{opacity:.6}
 .song-item{-webkit-touch-callout:none;user-select:none}
-.song-item:not([aria-disabled=true]):hover{border-color:#b9ded5}
+.song-item:not(.locked):hover{border-color:#b9ded5}
 .song-item.active{border-color:#75cbb8;background:#e8f8f2;color:#12856f;opacity:1}
-.song-item:focus-visible{outline-offset:-2px}
+.song-pick:focus-visible{outline-offset:-2px}
 .confirm-copy{margin-bottom:22px;font-size:13px;line-height:1.9;color:#607781}
 @media(max-width:1000px){.song-list{grid-template-columns:1fr}}
 @media(max-width:800px){.band-layout{grid-template-columns:minmax(0,1fr)}.band-column{display:contents}.band-card{order:3}.flow-card,.queue-card{order:1}.song-card{order:2}.song-list{grid-template-columns:1fr 1fr;max-height:340px}}
-@media(max-width:540px){.band-layout{gap:14px}.band-card{padding:16px 14px}.song-list{grid-template-columns:1fr}.search-box input{font-size:12px}}
+@media(max-width:540px){.band-layout{gap:14px}.band-card{padding:16px 14px}.song-list{grid-template-columns:1fr}.time-row input,.link-form input,.link-form select,.search-box input{font-size:16px}}
 </style>

@@ -36,6 +36,8 @@ class Settings:
     bridge_env: Mapping[str, str] = field(default_factory=dict, repr=False)
     control_enabled: bool = True
     control_lease_seconds: int = 15
+    # Band USB radio (CH340) serial port on this machine; empty = detect automatically.
+    band_port: str = ''
     # Venue cameras via go2rtc. go2rtc_bin=None disables the gateway (tests default).
     go2rtc_bin: Path | None = None
     go2rtc_api: str = '127.0.0.1:1984'
@@ -75,6 +77,7 @@ class Settings:
             control_lease_seconds=_bounded_int(
                 os.environ.get('WONDERMEET_CONTROL_LEASE_SECONDS'), 15, 5, 120
             ),
+            band_port=os.environ.get('WONDERMEET_BAND_PORT', '').strip(),
             go2rtc_bin=(
                 None if os.environ.get('WONDERMEET_GO2RTC_BIN', '').strip() == '0'
                 else Path(os.environ.get('WONDERMEET_GO2RTC_BIN', '').strip() or DEFAULT_GO2RTC_BIN)

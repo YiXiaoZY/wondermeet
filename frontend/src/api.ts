@@ -52,7 +52,7 @@ export type ScheduleSeed = {brand?:string;model?:string;robotIds?:string[];name?
 const initial = localStorage.getItem('wm-api-base') || ''
 export function apiBase(){ return (localStorage.getItem('wm-api-base') || '').replace(/[/]$/,'') }
 export async function api<T>(path:string, options:RequestInit = {}):Promise<T>{
-  const response = await fetch(`${apiBase()}/api/v1${path}`,{...options,headers:{'Content-Type':'application/json',...options.headers},signal:AbortSignal.timeout(15000)})
+  const response = await fetch(`${apiBase()}/api/v1${path}`,{...options,headers:{'Content-Type':'application/json',...options.headers},signal:options.signal??AbortSignal.timeout(15000)})
   if(!response.ok){
     const data = await response.json().catch(()=>({detail:'请求失败'}))
     throw new Error(typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) ? data.detail.map((x:{msg:string})=>x.msg).join('；') : '请求失败，请稍后重试')

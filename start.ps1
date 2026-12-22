@@ -86,7 +86,7 @@ if (Test-Path $PortablePython) {
 
 if (-not (Test-Python $PythonExe)) { Write-Fail '项目 Python 运行环境不可用。' }
 
-& $PythonExe -c "import fastapi, uvicorn, httpx, paho.mqtt.client" 2>$null
+& $PythonExe -c "import fastapi, uvicorn, httpx, paho.mqtt.client, serial" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Step '安装 Python 依赖…'
     & $PythonExe -m pip install -q --disable-pip-version-check -r backend\requirements.txt
