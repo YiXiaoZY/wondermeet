@@ -1,207 +1,211 @@
-# WonderMeet · 场馆机器人工作台
+# WonderMeet · Venue Robot Workbench
 
-按照提供的移动端参考图实现的第一阶段本地项目：浅色背景、蓝绿配色、圆角品牌卡片、底部「机器人 / 场馆监控 / 我的」三栏，同时适配电脑和手机浏览器。
+English | [简体中文](README.zh-CN.md)
 
-## 目前已实现
+A first-phase local project built from the supplied mobile reference design: light background, blue-green palette, rounded brand cards and three bottom tabs (Robots / Venue monitoring / Me). It works in both desktop and mobile browsers.
 
-- 品牌入口：宇树科技、高擎机器人、未来动力机器人、Booster机器人、众擎机器人、智元机器人。品牌卡片是入口预设；目前宇树 G1、高擎 Mini Hi/Pi、Booster K1、智元 X2、未来动力 Vlai X1、众擎 ZQ 已接通 MQTT；众擎 PM01 的遥测与控制桥接代码已在本仓库实现，尚待实机联调；其余品牌尚未验证。机器人插画为概念示意，不是产品照片。型号可手动输入，预设型号仅用于填写提示，未来动力具体机型待现场确认。
-- 品牌下多设备列表、搜索、在线 / 告警筛选、设备详情、最近采集记录。
-- 添加设备：品牌、型号、编号、名称、局域网 IPv4、采集服务端口、区域。编号全局唯一，真实设备 IP + 端口不可重复；同一 IP 可配置不同采集服务端口。
-- 删除设备：进入设备详情后点底部「移除设备」并确认。删除会同时清除该设备的采集历史（缓存位），释放编号与 IP + 端口占用，数据库开启了增量自动回收，腾出的页会归还文件，可立即用同一编号重新添加。
-- 修改设备信息：添加设备后，进入设备详情点「设备名称」或「设备型号」右侧的「修改」；名称最多 60 字，型号最多 40 字（高擎可选 Mini Hi / Mini Hi_Plus / Mini Pi / Mini Pi+，也可手输），编号、IP、端口等登记信息固定不变，修改不影响采集。
-- 接管控制台：设备详情内点「进入控制台」，用 W/A/S/D 前后左右、Q/E 左右转，移动固定使用机器人默认速度，松开按键即停止；高擎机器人额外提供站立 / 解锁 / 锁定 / 蹲下四个状态键、动作按钮（当前示例为「跳舞1」，Mini Pi 型号没有动作库，按钮按型号隐藏）和急停。动作也可以由机器人侧手柄 `LT + RT + 十字键上` 触发，但手柄识别需在机器人侧实现。众擎 PM01 只有「零力矩（LB+Start）/ 阻尼（LB+RB）/ 预备站立（LB+A）」三个状态键，没有移动、动作或定时任务入口；释放接管、租约到期和定时任务结束不会自动让它切到阻尼，只有控制台的显式急停才发送 `stop`。平台侧接口已接通但默认关闭，需在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=1`；机器人侧控制桥目前只有众擎 PM01 已实现（尚未实机联调），其他品牌尚未实现。
-- 定时任务：把控制台支持的状态切换和动作编成时间线，用开关控制运行，支持单机与群控；动作库由后端白名单下发，可拖动排序、设置每一步的收尾等待、重复轮次和轮次间隔。打开开关立即执行，关闭即停止并释放控制权；任务跑完或失败后开关自动关闭，避免任务一直挂着。详见 [定时任务（动作编排）](docs/scheduled-tasks.md)。
-- G1 只读采集服务协议与后台自动轮询（每 3 秒），接口校验协议、品牌、型号、编号和采集时间。
-- 设备与采集记录持久化到 SQLite；遥测到达时立即更新最新快照，历史超量记录在 15 秒内批量裁剪到最近 1000 条，界面显示最近 30 条。
-- 演示数据需要主动点「体验演示」载入，所有演示设备均带「演示」标识；可单独清除，不影响真实设备。默认数据库为空。
-- 场馆监控：点位添加、删除、持久化；配置 go2rtc 后卡片直接播放摄像头实时画面（WebRTC 子码流），点开看高清主码流。未配置时只显示占位和原因，不显示虚假的在线状态。
-- 我的页面：工作人员名称、本地连接设置、接入帮助、数据说明、退出 / 进入本地工作台。工作人员名称仅存在当前浏览器，不是正式账号认证。
+The web interface is in Chinese, so this document gives the Chinese labels in parentheses where they help you find a button. The linked detail documents are also in Chinese.
 
-## 技术结构
+## What is implemented
+
+- Brand entries: Unitree, Hightorque, Future Dynamics, Booster, EngineAI and AgiBot. Brand cards are preset entry points. The Unitree G1, Hightorque Mini Hi/Pi, Booster K1, AgiBot X2, Future Dynamics Vlai X1 and EngineAI ZQ are connected over MQTT. Telemetry and control bridge code for the EngineAI PM01 is in this repository but has not been tested on a real robot yet; other brands are unverified. Robot illustrations are conceptual, not product photos. Models can be typed in freely; preset models are only input hints, and the exact Future Dynamics model is still to be confirmed on site.
+- Per-brand device lists, search, online / alert filters, device details and recent telemetry records.
+- Add a device: brand, model, number, name, LAN IPv4, collector port and area. Numbers are globally unique, and the IP + port of real devices cannot be duplicated; one IP can be used with different collector ports.
+- Delete a device: open the device details, tap "Remove device" (移除设备) at the bottom and confirm. This also clears the device's telemetry history and frees its number and IP + port. Incremental auto-vacuum is enabled, so freed pages are returned to the file system, and the same number can be added again immediately.
+- Edit a device: in the device details, tap "Edit" (修改) next to the device name or model. Names are limited to 60 characters and models to 40 (Hightorque offers Mini Hi / Mini Hi_Plus / Mini Pi / Mini Pi+, or type your own). Registration data such as number, IP and port stays fixed, and edits do not affect collection.
+- Takeover console: tap "Enter console" (进入控制台) in the device details. W/A/S/D moves forward / left / backward / right and Q/E turns left / right. Movement always uses the robot's default speed and stops when the key is released. Hightorque robots also have four state buttons (stand / unlock / lock / crouch), action buttons (currently the example "Dance 1", 跳舞1; the Mini Pi has no action library, so the buttons are hidden for that model) and an emergency stop. Actions can also be triggered from the robot's gamepad with `LT + RT + D-pad up`, but gamepad detection has to be implemented on the robot side. The EngineAI PM01 only has three state buttons, "zero torque (LB+Start) / damping (LB+RB) / ready stand (LB+A)", with no movement, actions or scheduled tasks. Releasing control, lease expiry and the end of a scheduled task do not switch it to damping automatically; only an explicit emergency stop in the console sends `stop`. The platform-side interface is connected and on by default; set `WONDERMEET_CONTROL_ENABLED=0` in `.env` to turn it off. On the robot side, only the EngineAI PM01 has a control bridge so far (not yet tested on a real robot); other brands do not have one yet.
+- Scheduled tasks: arrange the states and actions supported by the console into a timeline and run it with a switch, for a single robot or a group. The action library comes from a backend allowlist. You can drag to reorder, and set a wait after each step, the number of rounds and the interval between rounds. Turning the switch on runs the task immediately; turning it off stops the task and releases control. The switch turns off by itself when the task finishes or fails, so no task is left hanging. See [Scheduled tasks (action choreography)](docs/scheduled-tasks.md).
+- Read-only G1 collector protocol with automatic background polling (every 3 seconds). The API validates protocol, brand, model, number and collection time.
+- Devices and telemetry records are stored in SQLite. The latest snapshot is updated as soon as telemetry arrives; excess history is trimmed in batches within 15 seconds to the most recent 1000 records, and the interface shows the latest 30.
+- Demo data is loaded only when you tap "Try the demo" (体验演示). All demo devices are labeled "Demo" (演示) and can be cleared separately without affecting real devices. The database is empty by default.
+- Venue monitoring: add, delete and persist camera points. With go2rtc configured, cards play the live camera feed directly (WebRTC sub-stream), and tapping a card opens the HD main stream. Without it, only a placeholder and the reason are shown; no false online status is displayed.
+- "Me" page: staff name, local connection settings, connection help, data notes, and leaving / entering the local workbench. The staff name is stored only in the current browser and is not real account authentication.
+
+## Technical structure
 
 ```text
-frontend/       Vue 3 + TypeScript + Vite + SVG/Lucide，响应式界面
-backend/app/    FastAPI + SQLite，本地持久化和查询 API
-backend/tests/  API 数据校验、采集协议、时效及隔离测试
-bridge/ros2_ws/ 独立 ROS2 → MQTT 包（wondermeet_g1_mqtt：G1 + 平台接收端；wondermeet_booster_mqtt：Booster K1；wondermeet_engineai_mqtt：众擎 PM01 只读遥测 + 独立控制桥，Python）
-bridge/         保留的 SDK2 → HTTP 适配器
-start.sh        单一端口启动，后端同时提供已构建的前端
+frontend/       Vue 3 + TypeScript + Vite + SVG/Lucide, responsive interface
+backend/app/    FastAPI + SQLite, local persistence and query API
+backend/tests/  API validation, collection protocol, freshness and isolation tests
+bridge/ros2_ws/ Standalone ROS2 → MQTT packages (wondermeet_g1_mqtt: G1 + platform receiver; wondermeet_booster_mqtt: Booster K1; wondermeet_engineai_mqtt: EngineAI PM01 read-only telemetry + separate control bridge, Python)
+bridge/         Retained SDK2 → HTTP adapter
+start.sh        Single-port startup; the backend also serves the built frontend
 ```
 
-本阶段采用 SQLite，免装数据库即可在个人电脑运行。后续设备规模扩大时可迁移 PostgreSQL；MQTT 作为可选的状态上传链路，未启用时仍可使用原有 HTTP 采集服务。前端与后端走 `/api/v1`，不直接访问机器人的 DDS 网络。
+This phase uses SQLite, so it runs on a personal computer without installing a database. It can be migrated to PostgreSQL as the number of devices grows. MQTT is an optional status upload path; when it is disabled, the original HTTP collector still works. The frontend talks to the backend through `/api/v1` and never accesses the robots' DDS network directly.
 
-品牌和型号接入集中在 `backend/app/brands/` 对应的品牌文件，遥测协议与传输在 `backend/app/telemetry/`，设备登记与数据写入在 `backend/app/robots/`，定时任务编排与执行在 `backend/app/schedules/`。并行运行开发实例时，每个实例使用自己的 `WONDERMEET_DATA_DIR` 和 HTTP 端口；共用 MQTT Broker 时，可给测试桥与对应实例配置独立的话题前缀。测试也可以通过 `create_app(Settings(...))` 注入独立配置。更多开发说明见 [CLAUDE.md](CLAUDE.md)。
+Brand and model integrations live in the corresponding files under `backend/app/brands/`, telemetry protocol and transport in `backend/app/telemetry/`, device registration and data writes in `backend/app/robots/`, and scheduled task editing and execution in `backend/app/schedules/`. When running several development instances in parallel, give each its own `WONDERMEET_DATA_DIR` and HTTP port. If they share an MQTT broker, configure a separate topic prefix for the test bridge and its instance. Tests can also inject their own configuration with `create_app(Settings(...))`. For more development notes, see [CLAUDE.md](CLAUDE.md).
 
-### 高擎 Mini Hi 接入
+### Hightorque Mini Hi integration
 
-高擎采用 ROS1 / Noetic → MQTT 签名遥测链路。话题、字段映射、签名协议、部署步骤、平台 API 和当前限制见 [高擎机器人接口对接说明](bridge/ros1_ws/README.md)。当前高擎不支持旧 HTTP `/v1/state` 轮询；需启用 MQTT 并注册 `hightorque / Mini Hi`（或 `Mini Pi`）真实设备。Mini Hi 与 Mini Pi 属同一协议族，共用 `wondermeet.hightorque.v1` 与同一桥接密钥。
+Hightorque uses a ROS1 / Noetic → signed MQTT telemetry path. Topics, field mapping, the signing protocol, deployment steps, the platform API and current limitations are described in the [Hightorque robot interface guide](bridge/ros1_ws/README.md). Hightorque does not support the old HTTP `/v1/state` polling; enable MQTT and register a real `hightorque / Mini Hi` (or `Mini Pi`) device. The Mini Hi and Mini Pi belong to the same protocol family and share `wondermeet.hightorque.v1` and the same bridge key.
 
-### 接管控制（平台侧）
+### Takeover control (platform side)
 
-控制台只是平台侧的一端。目前只有众擎 PM01 新增了独立控制桥（代码与离线测试完成，尚未实机联调）；高擎 ROS1 桥、宇树 / Booster / 智元 / 未来动力桥都保持只读，这些品牌还没有机器人侧控制桥，所以现在点按键会发布控制消息，但真实机器人不会动作。上线前必须先写控制桥，并逐项核对实机服务名、参数和急停行为。
+The console is only the platform half. So far only the EngineAI PM01 has a separate control bridge (code and offline tests done, not yet tested on a real robot). The Hightorque ROS1 bridge and the Unitree / Booster / AgiBot / Future Dynamics bridges remain read-only and have no robot-side control bridge, so pressing a button publishes a control message but the real robot does not move. Before going live, a control bridge must be written, and the service names, parameters and emergency stop behavior must be checked one by one on the real robot.
 
-给机器人侧的实现文档见 [接管控制通道接口文档](docs/robot-control-channel.md)：含 HTTP 接口、MQTT 报文/验签、TTL/看门狗、动作语义、安全规则和联调验收用例；本期「跳舞1 + 手柄组合键」的机器人侧需求见 [机器人侧动作接入需求](docs/robot-side-action-requirements.md)。
+The implementation document for the robot side is the [takeover control channel interface document](docs/robot-control-channel.md), covering the HTTP API, MQTT messages / signature verification, TTL / watchdog, action semantics, safety rules and acceptance test cases. The robot-side requirements for this phase's "Dance 1 + gamepad combo" are in [robot-side action requirements](docs/robot-side-action-requirements.md).
 
-- 入口：真实设备详情 → 「进入控制台」。只有 `backend/app/control/capabilities.py` 登记了控制适配器的品牌才显示入口，目前有高擎 Mini Hi/Pi、Booster K1 与众擎 PM01（PM01 仅三个状态键，无移动/动作）。
-- 开关：默认开启；`.env` 中设 `WONDERMEET_CONTROL_ENABLED=0` 可关闭。租约默认 15 秒，可用 `WONDERMEET_CONTROL_LEASE_SECONDS` 调整（5–120）。
-- HTTP：`GET /api/v1/robots/{id}/control`、`POST .../control/takeover`、`.../heartbeat`、`.../commands`、`.../stop`、`.../release`。同一台机器人同时只允许一个接管会话，第二个接管返回 409；未启用返回 503。
-- 群控：高擎 / Booster K1 品牌页 → 「群控」，可选同一型号的 1 台及以上在线真实设备，统一执行状态（高擎为站立 / 解锁 / 锁定 / 蹲下；K1 为阻尼 / 准备 / 行走 / 足球 / 舞狮模式）、动作白名单或左转/右转；左转/右转按住即发、松开停止，不需要二次确认，前后左右运动仍回单机控制台。接口为 `GET /api/v1/control/group?brand=<品牌>` 和 `POST /api/v1/control/group/commands`，开放名单在 `backend/app/control/capabilities.py` 的 `GROUP_BRANDS`；同型号/在线/真实设备全部预检通过才发布，已被单机接管的机器人会拒绝整批。群控不建立租约，使用 `group-` 前缀的一次性 `session_id`，MQTT 报文与单机指令相同；结果只表示「平台已发送」，不表示机器人已执行。K1 动作需机器人处于对应模式（舞狮四步先准备再行走/表演），机器人侧接入方案见 [2026-12-04 群控转向方案](docs/2026-12-04.md) 与 [K1 控制方案](docs/booster-k1-control-plan.md)。
-- 指令：`move` 支持 `forward/backward/left/right/turn_left/turn_right`，`state` 支持 `stand/unlock/lock/crouch`，速度字段固定为 `default`。众擎 PM01 只支持 `state` 的 `idle/lock/stand`（对应零力矩 / 阻尼 / 预备站立），不接受 `move` 和 `action`；`stop` 映射为 `passive`（阻尼），仅在显式急停时发送，详见 [众擎 PM01 接入说明](docs/engineai-pm01-bridge.md)。
-- MQTT：平台向 `wondermeet/robot/<device_number>/control` 发布 QoS 1 消息，外层仍是 `{payload, signature}` HMAC-SHA256 信封；内层 `schema=wondermeet.control.v1`，`command` 含 `session_id/sequence/action/direction|state|action_id/speed/issued_at/expires_at`。`move` 800 ms 过期，`state` 30 秒，`stop` 5 秒，一次性 `action` 10 秒；`action_id` 只来自能力白名单。
-- 安全：会话只授权指令，不维持运动；松开按键、页面隐藏、关闭页面和断网都会停止。`stop` 不要求有效会话，平台侧始终接受。控制消息与遥测使用同一品牌密钥，但走独立话题和独立 MQTT 客户端。**众擎 PM01 例外**：状态切换是姿态指令，释放接管、租约到期、关闭页面、定时任务结束/失败以及控制桥断线或退出都不会自动发送 `stop` 或切到 passive，避免站立时突然失去支撑；只有显式 `stop` 才发送阻尼指令。该例外需要平台与控制桥同时遵守。
-- 控制桥要求：只订阅 `.../control`，验签后按 `expires_at` 丢弃过期指令；`move` 必须带看门狗，超过 800 ms 没有新指令就停；`stop` 最高优先级；不要把这部分逻辑塞进只读遥测节点。
+- Entry: real device details → "Enter console" (进入控制台). The entry appears only for brands with a control adapter registered in `backend/app/control/capabilities.py`: currently the Hightorque Mini Hi/Pi, Booster K1 and EngineAI PM01 (the PM01 has only three state buttons, no movement / actions).
+- Switch: on by default; set `WONDERMEET_CONTROL_ENABLED=0` in `.env` to turn it off. The lease lasts 15 seconds by default and can be changed with `WONDERMEET_CONTROL_LEASE_SECONDS` (5–120).
+- HTTP: `GET /api/v1/robots/{id}/control`, `POST .../control/takeover`, `.../heartbeat`, `.../commands`, `.../stop`, `.../release`. Only one takeover session per robot is allowed at a time; a second takeover returns 409, and 503 is returned when control is disabled.
+- Group control: Hightorque / Booster K1 brand page → "Group control" (群控). Select one or more online real devices of the same model and run a state on all of them (Hightorque: stand / unlock / lock / crouch; K1: damping / prepare / walk / soccer / lion dance mode), an allowlisted action, or turn left / right. Turning is sent while the button is held and stops on release, with no second confirmation; forward / backward / left / right movement stays in the single-robot console. The endpoints are `GET /api/v1/control/group?brand=<brand>` and `POST /api/v1/control/group/commands`, and the enabled brands are listed in `GROUP_BRANDS` in `backend/app/control/capabilities.py`. Commands are published only after every robot passes the same-model / online / real-device pre-check; a robot already taken over individually causes the whole batch to be rejected. Group control does not create a lease. It uses a one-time `session_id` with a `group-` prefix, and the MQTT messages are the same as for a single robot. The result only means "sent by the platform", not that the robot has executed it. K1 actions require the robot to be in the matching mode (for the four lion dance steps, prepare first, then walk / perform). For the robot-side approach, see the [2026-12-04 group turning plan](docs/2026-12-04.md) and the [K1 control plan](docs/booster-k1-control-plan.md).
+- Commands: `move` supports `forward/backward/left/right/turn_left/turn_right`, `state` supports `stand/unlock/lock/crouch`, and the speed field is always `default`. The EngineAI PM01 only supports the `state` values `idle/lock/stand` (zero torque / damping / ready stand) and does not accept `move` or `action`; `stop` maps to `passive` (damping) and is sent only on an explicit emergency stop. See the [EngineAI PM01 integration notes](docs/engineai-pm01-bridge.md).
+- MQTT: the platform publishes QoS 1 messages to `wondermeet/robot/<device_number>/control`. The outer layer is still the `{payload, signature}` HMAC-SHA256 envelope; the inner layer has `schema=wondermeet.control.v1`, and `command` contains `session_id/sequence/action/direction|state|action_id/speed/issued_at/expires_at`. `move` expires after 800 ms, `state` after 30 seconds, `stop` after 5 seconds and a one-time `action` after 10 seconds. `action_id` only comes from the capability allowlist.
+- Safety: a session only authorizes commands; it does not keep the robot moving. Releasing the key, hiding or closing the page, or losing the network all stop the robot. `stop` does not require a valid session and is always accepted by the platform. Control messages use the same brand key as telemetry, but a separate topic and a separate MQTT client. **The EngineAI PM01 is an exception**: its state changes are posture commands, so releasing control, lease expiry, closing the page, a scheduled task ending / failing, and the control bridge disconnecting or exiting never send `stop` or switch to passive automatically. This avoids suddenly losing support while standing; only an explicit `stop` sends the damping command. Both the platform and the control bridge must follow this exception.
+- Control bridge requirements: subscribe only to `.../control`, verify the signature, then drop expired commands according to `expires_at`. `move` must have a watchdog that stops the robot after 800 ms without a new command, and `stop` has the highest priority. Do not put this logic into the read-only telemetry node.
 
-### 定时任务（平台侧）
+### Scheduled tasks (platform side)
 
-定时任务在控制台能力之上做时间编排：机器人页面右上角「定时任务」打开编辑器，群控弹窗和单机控制台里也能带着当前品牌/型号/机器人直接进入。动作库来自后端 `GET /api/v1/schedules/catalog`，只包含 `backend/app/control/capabilities.py` 白名单里的状态和动作，可以拖动排序、给每一步加收尾等待，并设置重复次数和轮次间隔。任务用开关控制：打开立即执行，关闭立即停止并释放租约；保存编排本身不会启动任务。运行中会显示本轮剩余时间、已用/预计时长和时间进度条，无限循环每轮结束自动重置。
+Scheduled tasks add timing on top of the console's capabilities. "Scheduled tasks" (定时任务) at the top right of the robot page opens the editor; you can also open it from the group control dialog or the single-robot console with the current brand / model / robot already selected. The action library comes from the backend's `GET /api/v1/schedules/catalog` and contains only the states and actions allowlisted in `backend/app/control/capabilities.py`. You can drag to reorder, add a wait after each step, and set the repeat count and the interval between rounds. A switch controls the task: on runs it immediately, off stops it immediately and releases the lease. Saving a sequence does not start it. While running, it shows the time left in the round, elapsed / estimated time and a progress bar; infinite loops reset at the end of each round.
 
-- 单机模式只选一台机器人，执行期间建立控制租约并心跳，结束、失败或手动停止时释放租约并补发 `stop`。**众擎 PM01 例外**：结束/失败/手动停止只释放租约，不自动补发 `stop`。
-- 群控模式要求同品牌同型号、最多 32 台，整批预检通过后逐台发布，结束或失败时对已发过指令的机器人补发 `stop`。
-- `repeat_count=0` 表示一直循环到关闭开关；普通任务执行完自动关闭开关，重新打开即可再跑。控制通道未连接时打开开关，任务保持 `pending` 且开关保持打开，通道恢复后自动开始。
-- 接口：`GET /api/v1/schedules/catalog`、`GET/POST /api/v1/schedules`、`GET/PUT/DELETE /api/v1/schedules/{id}`、`POST /api/v1/schedules/{id}/start|stop`。数据模型、K1 舞狮示例和安全限制见 [定时任务（动作编排）](docs/scheduled-tasks.md)。
+- Single-robot mode uses one robot. It holds a control lease with heartbeats while running, and releases the lease and sends a final `stop` when the task ends, fails or is stopped manually. **The EngineAI PM01 is an exception**: ending / failing / stopping manually only releases the lease and does not send `stop`.
+- Group mode requires the same brand and model, up to 32 robots. After the whole batch passes the pre-check, commands are published robot by robot; when the task ends or fails, `stop` is sent to every robot that has received a command.
+- `repeat_count=0` loops until the switch is turned off. A normal task turns its switch off when finished; turn it on again to rerun. If the switch is turned on while the control channel is disconnected, the task stays `pending` with the switch on and starts automatically when the channel recovers.
+- API: `GET /api/v1/schedules/catalog`, `GET/POST /api/v1/schedules`, `GET/PUT/DELETE /api/v1/schedules/{id}`, `POST /api/v1/schedules/{id}/start|stop`. For the data model, a K1 lion dance example and safety limits, see [Scheduled tasks (action choreography)](docs/scheduled-tasks.md).
 
-### Booster K1 接入
+### Booster K1 integration
 
-Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签名链路。发送端是独立包 `bridge/ros2_ws/src/wondermeet_booster_mqtt`（C++，仿照 G1 包），机器人上位于 `~/wondermeet_mqtt_ws`，1 Hz 发布：
+The Booster K1 (ROS 2 Humble, onboard Ubuntu 22.04 aarch64) uses the same signed MQTT path. The sender is the standalone package `bridge/ros2_ws/src/wondermeet_booster_mqtt` (C++, modeled on the G1 package). On the robot it lives in `~/wondermeet_mqtt_ws` and publishes at 1 Hz:
 
-- 订阅：`/device_gateway`（心跳、关节温度与关节/IMU/电池状态码）、`/battery_state`（电量/电压/电流）、`/robot_states`（运行模式）、`/fall_down`（摔倒状态）。完整映射见 [包内 README](bridge/ros2_ws/src/wondermeet_booster_mqtt/README.md)。
-- 话题：`wondermeet/robot/<device_number>/state`，默认 `K1-001`（`config/k1.yaml`），平台按 `device_number` 校验话题。
-- 报文：`schema=wondermeet.booster.v1`、`brand=booster`、`model=K1`，带 `source_ip`。
-- 密钥：Booster 专用 `WONDERMEET_BOOSTER_BRIDGE_TOKEN`（与宇树、高擎均不同；未设置时回退通用 `WONDERMEET_BRIDGE_TOKEN`）。机器人侧在 `~/.config/wondermeet/booster_bridge_token`（600）。
-- 机器人上：`bash ~/wondermeet_mqtt_ws/build_booster.sh` 构建，`bash ~/wondermeet_mqtt_ws/start_booster.sh` 启动；开机自启见 `bridge/ros2_ws/deploy/wondermeet-booster-mqtt.service`。
-- 兼容别名：早期 Booster 桥把 `schema` 写成 `k1-001`、`device_number` 写成 `K1`；映射保存在 `backend/app/brands/booster.py`。新包已发标准值，旧桥全部下线后可删除。
-- 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；设备详情显示 `Booster K1 ROS2 → MQTT`。
+- Subscribes to: `/device_gateway` (heartbeat, joint temperatures and joint / IMU / battery status codes), `/battery_state` (level / voltage / current), `/robot_states` (operating mode) and `/fall_down` (fall state). For the full mapping, see the [package README](bridge/ros2_ws/src/wondermeet_booster_mqtt/README.md).
+- Topic: `wondermeet/robot/<device_number>/state`, `K1-001` by default (`config/k1.yaml`). The platform checks the topic against `device_number`.
+- Message: `schema=wondermeet.booster.v1`, `brand=booster`, `model=K1`, with `source_ip`.
+- Key: the Booster-specific `WONDERMEET_BOOSTER_BRIDGE_TOKEN` (different from Unitree and Hightorque; falls back to the generic `WONDERMEET_BRIDGE_TOKEN` if unset). On the robot it is in `~/.config/wondermeet/booster_bridge_token` (600).
+- On the robot: build with `bash ~/wondermeet_mqtt_ws/build_booster.sh` and start with `bash ~/wondermeet_mqtt_ws/start_booster.sh`. For autostart, see `bridge/ros2_ws/deploy/wondermeet-booster-mqtt.service`.
+- Compatibility aliases: early Booster bridges sent `k1-001` as `schema` and `K1` as `device_number`; the mapping is in `backend/app/brands/booster.py`. The new package sends standard values, so the mapping can be removed once all old bridges are offline.
+- Self-check: `mqtt.accepted` in `GET /api/v1/health` keeps increasing and `rejected` does not; the device details show `Booster K1 ROS2 → MQTT`.
 
-### 智元 灵犀 X2 / A3 接入
+### AgiBot Lingxi X2 / A3 integration
 
-智元灵犀 X2（ROS 2 Humble，机载 Ubuntu 22.04）也走 MQTT 签名链路，发送端是机器人自带的 C++ 包 `/home/agi/aimdk/src/robot_mqtt_bridge`（不在本仓库内），1 Hz 发布：
+The AgiBot Lingxi X2 (ROS 2 Humble, onboard Ubuntu 22.04) also uses the signed MQTT path. The sender is the C++ package on the robot itself, `/home/agi/aimdk/src/robot_mqtt_bridge` (not in this repository), publishing at 1 Hz:
 
-- 订阅：`/aima/hal/pmu/state`（电量/电压/电流/电池温度）、`/aima/sm/system_state`（运行状态）、`/aima/hds/diag_code_list`（诊断码）。只读，不发布任何控制话题。
-- 话题：`wondermeet/robot/<device_number>/state`，默认 `X2-001`（`config/x2.yaml`）。
-- 报文：`schema=wondermeet.agibot.x2.v1`、`brand=agibot`、`model=X2`。型号族同时接受 `X2 / 灵犀 X2 / 灵犀 X2 Ultra` 三种写法，都映射到同一 schema。
-- 密钥：智元专用 `WONDERMEET_AGIBOT_BRIDGE_TOKEN`（未设置时回退通用 `WONDERMEET_BRIDGE_TOKEN`）。机器人侧在 `~/.config/wondermeet/bridge_token`（600）。
-- 一机一密钥：同一品牌想给每台机器人单独发密钥时，按「品牌 + 型号」配变量即可，优先级高于品牌级密钥：`WONDERMEET_AGIBOT_X2_BRIDGE_TOKEN`（灵犀 X2）、`WONDERMEET_AGIBOT_A3_BRIDGE_TOKEN`（A3）。变量名由 `token_variable()` 生成，规则是品牌_型号 转大写、非字母数字换成下划线。
-- A3（192.168.1.136，机载桥沿用「灵犀 A3」模板）：型号族 `wondermeet.agibot.a3.v1`，桥端实际把品牌写成 `zhiyuan`、schema 写成 `wondermeet.zhiyuan.a3.v1`，平台在 `backend/app/brands/agibot.py` 用 `aliases=('zhiyuan',)` 和 `schema_aliases` 兼容，登记品牌仍写「智元 / agibot」即可。
-- A3 报文形状与 X2 不同：`state` 只有 `battery_1`、`battery_2`（各自 `connected / charge_percent / temperature_c`）、`robot_state`（如「待机」）、`has_fault`、`active_fault_count`，没有顶层电量和温度。平台按「双电池取较低一块做电量、取较高温度做温度、`temperature_source=battery_or_bms_max`、`robot_state` 作为工作状态」折算成通用字段；`has_fault=true` 时落一条 `A3_ACTIVE_FAULT` 故障，界面的健康状态变「存在故障」。两块电池的原始读数在设备详情接口的 `battery_1` / `battery_2` 里；前端详情弹窗对这类双电池设备拆成「电池1 / 电池2」两格显示，单电池设备仍显示一格「电池电量」。
-- 旧密钥兼容：桥进程在启动时读取 token，改文件后要重启桥。如果旧配置仍使用高擎密钥，`backend/app/brands/agibot.py` 的 `legacy_token_variables` 允许智元遥测用 `WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN` 验签。确认机器人端已切换到智元密钥后，可以删掉这条兼容。
-- 温度来源：X2 桥上报 `temperature_source=battery_temperature`（用电池温度本身作来源），平台 `Snapshot` 同时接受 `motor_max`、`battery_or_bms_max`、`battery_temperature` 三种写法；高擎 Mini Pi 新桥的旧写法 `battery` 会归一化成 `battery_temperature` 后入库。
-- 依赖：宿主机需要 paho 运行库；本机放在 `/opt/robot_mqtt_bridge_vendor/lib`（`libpaho-mqtt3a/3c/pp3`），由 systemd 单元注入 `LD_LIBRARY_PATH`。
-- 手动启动：`bash ~/start_x2_bridge.sh`（前台运行，Ctrl-C 停止；脚本会先检查是否已有实例）。机上另装了 `/etc/systemd/system/x2-mqtt-bridge.service`（`User=agi`，已 `disable`，不开机自启），需要时也可 `sudo systemctl start x2-mqtt-bridge`。
-- 常见坑：launch 读的是 **install 里的** `share/robot_mqtt_bridge/config/x2.yaml`，改完 `src/.../config/x2.yaml` 必须 `cp` 到 install 再重启；同一台机器只能有一个 `robot_mqtt_bridge_node`，重复实例会因相同 `client_id` 互相踢下线，旧实例还可能带着旧密钥发报文（被验签拒收）。
-- 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；设备详情显示 `智元机器人 ROS2 → MQTT`。
+- Subscribes to: `/aima/hal/pmu/state` (level / voltage / current / battery temperature), `/aima/sm/system_state` (operating state) and `/aima/hds/diag_code_list` (diagnostic codes). It is read-only and publishes no control topics.
+- Topic: `wondermeet/robot/<device_number>/state`, `X2-001` by default (`config/x2.yaml`).
+- Message: `schema=wondermeet.agibot.x2.v1`, `brand=agibot`, `model=X2`. The model family accepts three spellings, `X2 / 灵犀 X2 / 灵犀 X2 Ultra`, all mapped to the same schema.
+- Key: the AgiBot-specific `WONDERMEET_AGIBOT_BRIDGE_TOKEN` (falls back to the generic `WONDERMEET_BRIDGE_TOKEN` if unset). On the robot it is in `~/.config/wondermeet/bridge_token` (600).
+- Separate keys: to use different keys within one brand, set a variable per "brand + model"; it takes priority over the brand key: `WONDERMEET_AGIBOT_X2_BRIDGE_TOKEN` (Lingxi X2), `WONDERMEET_AGIBOT_A3_BRIDGE_TOKEN` (A3). Variable names are generated by `token_variable()`: brand_model in upper case, with non-alphanumeric characters replaced by underscores.
+- A3 (192.168.1.136, whose onboard bridge uses the "灵犀 A3" template): the model family is `wondermeet.agibot.a3.v1`. The bridge actually sends `zhiyuan` as the brand and `wondermeet.zhiyuan.a3.v1` as the schema; the platform accepts these through `aliases=('zhiyuan',)` and `schema_aliases` in `backend/app/brands/agibot.py`, so still register the brand as "智元 / agibot".
+- A3 messages have a different shape from the X2: `state` only contains `battery_1`, `battery_2` (each with `connected / charge_percent / temperature_c`), `robot_state` (such as "待机", standby), `has_fault` and `active_fault_count`, with no top-level battery level or temperature. The platform converts them to common fields: the lower of the two batteries as the level, the higher temperature as the temperature, `temperature_source=battery_or_bms_max`, and `robot_state` as the operating state. `has_fault=true` records an `A3_ACTIVE_FAULT` fault, and the health status in the interface becomes "Fault present" (存在故障). The raw readings of both batteries are in `battery_1` / `battery_2` in the device details API. The details dialog shows these dual-battery devices as two cells, "Battery 1 / Battery 2"; single-battery devices still show one "Battery level" cell.
+- Old key compatibility: the bridge process reads the token at startup, so restart the bridge after changing the file. If an old configuration still uses the Hightorque key, `legacy_token_variables` in `backend/app/brands/agibot.py` lets AgiBot telemetry be verified with `WONDERMEET_HIGHTORQUE_BRIDGE_TOKEN`. Remove this once the robot has switched to the AgiBot key.
+- Temperature source: the X2 bridge reports `temperature_source=battery_temperature` (the battery temperature itself). The platform's `Snapshot` accepts `motor_max`, `battery_or_bms_max` and `battery_temperature`; the old value `battery` from the new Hightorque Mini Pi bridge is normalized to `battery_temperature` before storage.
+- Dependency: the host needs the paho runtime libraries. On this robot they are in `/opt/robot_mqtt_bridge_vendor/lib` (`libpaho-mqtt3a/3c/pp3`), and the systemd unit sets `LD_LIBRARY_PATH`.
+- Manual start: `bash ~/start_x2_bridge.sh` (runs in the foreground, Ctrl-C to stop; the script first checks for an existing instance). The robot also has `/etc/systemd/system/x2-mqtt-bridge.service` (`User=agi`, `disable`d, so it does not start on boot); run `sudo systemctl start x2-mqtt-bridge` when needed.
+- Common pitfalls: the launch file reads `share/robot_mqtt_bridge/config/x2.yaml` **in install**, so after editing `src/.../config/x2.yaml` you must `cp` it to install and restart. Only one `robot_mqtt_bridge_node` may run per robot; duplicate instances share the same `client_id` and keep kicking each other offline, and an old instance may still send messages with an old key (rejected by signature verification).
+- Self-check: `mqtt.accepted` in `GET /api/v1/health` keeps increasing and `rejected` does not; the device details show `智元机器人 ROS2 → MQTT`.
 
-### 未来动力 Vlai X1 接入
+### Future Dynamics Vlai X1 integration
 
-未来动力 Vlai X1 的桥是机器人机上的 Python 包（`vlai@192.168.1.140`，Ubuntu 22.04），1 Hz 发布签名遥测：
+The Future Dynamics Vlai X1 bridge is a Python package on the robot (`vlai@192.168.1.140`, Ubuntu 22.04) that publishes signed telemetry at 1 Hz:
 
-- 话题：`wondermeet/robot/Vlai-001/state`；桥端 systemd 单元 `wondermeet-vlai-mqtt.service`（root 运行，读 `/opt/ros/humble` 与 `/home/vlai/x_air/publish/modules/install`），只作为客户端连 `192.168.1.128:1883`，机器人侧不需要开端口。
-- 报文：`brand="Vlai"`、`model="X1"`、`schema="wondermeet.vlai.v1"`。平台品牌 id 是 `future_dynamics`，别名和型号族定义在 `backend/app/brands/future_dynamics.py`。
-- 密钥：`WONDERMEET_FUTURE_DYNAMICS_BRIDGE_TOKEN`（品牌级），也可用 `WONDERMEET_FUTURE_DYNAMICS_X1_BRIDGE_TOKEN` 做单机密钥。
-- `state` 里目前是 `online`、`mqtt_connected`、`service{unit,state,active}`、左右臂 `leader/follower.joints[7] + gripper`，**没有电池/温度字段**。平台的 `Snapshot.arms`（`ArmsSnapshot → ArmPair → ArmReading`）原样接收这四组读数，前端详情弹窗对 `future_dynamics` 品牌显示「左臂/右臂 × 主臂/从臂」的 J1–J7 关节角（由弧度换算为度，1 位小数）与夹爪开合量，不再显示电量、温度；列表卡片显示「双臂 28 轴」。要从桥端补电池/温度，需要先在 payload 里加 `battery_percent`/`temperature` 等字段。
-- 自检：`ping 192.168.1.128`（机内 <10ms）、`python3 -c "import socket;s=socket.create_connection(('192.168.1.128',1883),3)"`、`systemctl status wondermeet-vlai-mqtt`；平台侧 `accepted` 增长、`Vlai-001` 变 online、adapter 显示「未来动力 Vlai ROS2 → MQTT」，详情里四个臂组都有数据。
+- Topic: `wondermeet/robot/Vlai-001/state`. The systemd unit on the bridge is `wondermeet-vlai-mqtt.service` (runs as root, reads `/opt/ros/humble` and `/home/vlai/x_air/publish/modules/install`). It only connects to `192.168.1.128:1883` as a client, so no port needs to be opened on the robot.
+- Message: `brand="Vlai"`, `model="X1"`, `schema="wondermeet.vlai.v1"`. The platform brand id is `future_dynamics`; aliases and the model family are defined in `backend/app/brands/future_dynamics.py`.
+- Key: `WONDERMEET_FUTURE_DYNAMICS_BRIDGE_TOKEN` (brand level), or `WONDERMEET_FUTURE_DYNAMICS_X1_BRIDGE_TOKEN` as a model-specific key.
+- `state` currently contains `online`, `mqtt_connected`, `service{unit,state,active}` and `leader/follower.joints[7] + gripper` for the left and right arms, with **no battery / temperature fields**. The platform's `Snapshot.arms` (`ArmsSnapshot → ArmPair → ArmReading`) takes these four groups of readings as they are. For the `future_dynamics` brand, the details dialog shows J1–J7 joint angles (converted from radians to degrees, 1 decimal place) and the gripper opening for "left / right arm × leader / follower arm" instead of battery level and temperature; the list card shows "双臂 28 轴" (dual arm, 28 axes). To add battery / temperature from the bridge, first add fields such as `battery_percent`/`temperature` to the payload.
+- Self-check: `ping 192.168.1.128` (<10 ms from the robot), `python3 -c "import socket;s=socket.create_connection(('192.168.1.128',1883),3)"`, `systemctl status wondermeet-vlai-mqtt`. On the platform, `accepted` increases, `Vlai-001` goes online, the adapter shows "未来动力 Vlai ROS2 → MQTT", and all four arm groups in the details have data.
 
-### 众擎 ZQ 接入
+### EngineAI ZQ integration
 
-众擎 ZQ（EngineAI，ROS 2）的机上桥是从高擎 Mini Pi 模板改出来的，1 Hz 向 `wondermeet/robot/ZQ-001/state` 发布签名遥测，报文里还留着几处旧写法，协议定义在 `backend/app/brands/engineai.py`：
+The onboard bridge of the EngineAI ZQ (ROS 2) was adapted from the Hightorque Mini Pi template. It publishes signed telemetry to `wondermeet/robot/ZQ-001/state` at 1 Hz. Some old values remain in the messages; the protocol is defined in `backend/app/brands/engineai.py`:
 
-- 报文：`schema="zq-001"`（桥端旧写法，平台协议名是 `wondermeet.engineai.v1`，两者都接受，映射在 `schema_aliases`）、`brand="engineai"`、`model="ZQ"`，带 `source_ip`。
-- `state`：`operating_state`、`current_motion_task`、`available_transition_motions`、`battery_percent`、`temperature`、`health_status`、`faults`、`diagnostic_scope`。当前桥还没有接电池话题，电量 / 温度上报 `null`，界面显示为未知。
-- 密钥：平台只认专用 `WONDERMEET_ENGINEAI_BRIDGE_TOKEN`（值只在 `.env`；单机 `WONDERMEET_ENGINEAI_ZQ_BRIDGE_TOKEN` 可覆盖），不再接受高擎模板的旧令牌。机器人上的令牌文件（600 权限）必须写入同一个值，改完重启 ZQ 桥；`.env` 只在后端启动时加载，改完要重启后端。
-- 型号族目前已接入 `ZQ` 与 `PM01`（PM01 为三状态能力，桥接代码已完成、待实机联调）；`SE01`、`T800` 在品牌目录里可见，但登记后仍显示「品牌接口待接入」，等对应机型的桥接字段核对后再开。
-- 只读：平台只订阅状态话题，不向 ZQ 发布任何控制 / 运动话题。
-- 自检：`GET /api/v1/health` 的 `mqtt.accepted` 持续增长、`rejected` 不增长；`ZQ-001` 变为 online，设备详情显示「众擎 ZQ ROS2 → MQTT」。
+- Message: `schema="zq-001"` (the bridge's old value; the platform protocol name is `wondermeet.engineai.v1`; both are accepted, mapped in `schema_aliases`), `brand="engineai"`, `model="ZQ"`, with `source_ip`.
+- `state`: `operating_state`, `current_motion_task`, `available_transition_motions`, `battery_percent`, `temperature`, `health_status`, `faults`, `diagnostic_scope`. The current bridge is not connected to a battery topic yet, so battery level / temperature are reported as `null` and shown as unknown.
+- Key: the platform only accepts the dedicated `WONDERMEET_ENGINEAI_BRIDGE_TOKEN` (its value is only in `.env`; the model-specific `WONDERMEET_ENGINEAI_ZQ_BRIDGE_TOKEN` can override it) and no longer accepts the old token from the Hightorque template. The token file on the robot (mode 600) must contain the same value; restart the ZQ bridge after changing it. `.env` is loaded only when the backend starts, so restart the backend after changing it.
+- Models connected so far are the `ZQ` and `PM01` (the PM01 has three-state capability; its bridge code is complete but not yet tested on a real robot). `SE01` and `T800` appear in the brand catalog but show "Brand interface not connected yet" (品牌接口待接入) after registration; they will be enabled once their bridge fields have been checked.
+- Read-only: the platform only subscribes to the state topic and never publishes control / motion topics to the ZQ.
+- Self-check: `mqtt.accepted` in `GET /api/v1/health` keeps increasing and `rejected` does not; `ZQ-001` goes online, and the device details show "众擎 ZQ ROS2 → MQTT".
 
-### 众擎 PM01 接入（三状态）
+### EngineAI PM01 integration (three states)
 
-众擎 PM01 复用 `wondermeet.engineai.v1` 协议族，由本仓库的独立包 `bridge/ros2_ws/src/wondermeet_engineai_mqtt` 提供**只读遥测节点**和**独立控制节点**。平台侧能力、前端状态键与机器人侧桥接代码已经完成并通过离线测试，但**尚未在实机上验证**；在获得明确同意前不要部署控制节点，也不要向机器人发送状态指令。
+The EngineAI PM01 reuses the `wondermeet.engineai.v1` protocol family. The standalone package `bridge/ros2_ws/src/wondermeet_engineai_mqtt` in this repository provides a **read-only telemetry node** and a **separate control node**. The platform capability, frontend state buttons and robot-side bridge code are complete and pass offline tests, but have **not been verified on a real robot**. Do not deploy the control node or send state commands to the robot without explicit consent.
 
-- 状态映射（平台状态键 → ROS2 `/motion/set_motion_state` 的 `target_motion_name`）：
+- State mapping (platform state key → `target_motion_name` in ROS2 `/motion/set_motion_state`):
 
-| 遥控器按键 | 平台状态键 | ROS2 状态 | 含义与注意 |
+| Remote control buttons | Platform state key | ROS2 state | Meaning and caution |
 |---|---|---|---|
-| LB+Start | `idle` | `idle` | 零力矩，关节去使能，机器人可能失去支撑 |
-| LB+RB | `lock` | `passive` | 阻尼（全局软急停），机器人可能倒下 |
-| LB+A | `stand` | `pd_stand` | 预备站立 / 四肢硬化；必须满足当前状态机的 `available_transition_motions` 白名单（例如当前为 `idle` 时通常只允许先到 `passive`） |
+| LB+Start | `idle` | `idle` | Zero torque; joints are disabled and the robot may lose support |
+| LB+RB | `lock` | `passive` | Damping (global soft emergency stop); the robot may fall |
+| LB+A | `stand` | `pd_stand` | Ready stand / stiff limbs; must be allowed by the current state machine's `available_transition_motions` (for example, from `idle` usually only `passive` is allowed first) |
 
-- 平台显示「零力矩 / 阻尼 / 预备站立」三个状态键；PM01 在 `capabilities.py` 中禁用 `move`、`rotate`、动作和群控，前端隐藏移动卡片和定时任务入口。
-- 机器人侧：遥测节点只订阅 `/motion/motion_state`，以 1 Hz 向 `wondermeet/robot/<device_number>/state` 发布签名遥测；控制节点作为独立进程订阅 `.../control`，只接受 `state` 与 `stop`，验签、校验设备号/型号/过期时间/会话与序号，并在执行前核对实时状态白名单。`stop` 映射到 `passive`，始终优先且不要求会话。节点不会自动停用状态，也不会在断线或退出时切到被动阻尼；需要人工通过显式急停或物理遥控器处理。
-- 密钥：平台 `.env` 使用 `WONDERMEET_ENGINEAI_PM01_BRIDGE_TOKEN`（优先）或 `WONDERMEET_ENGINEAI_BRIDGE_TOKEN`；机器人上放在 `~/.config/wondermeet/engineai_bridge_token`（权限 600）。配置文件（设备号、Broker 地址）由使用者维护。
-- 构建与运行命令、安全前提和联调清单见 [众擎 PM01 接入说明](docs/engineai-pm01-bridge.md) 与 [桥包 README](bridge/ros2_ws/src/wondermeet_engineai_mqtt/README.md)。
+- The platform shows three state buttons, "zero torque / damping / ready stand". In `capabilities.py`, `move`, `rotate`, actions and group control are disabled for the PM01, and the frontend hides the movement card and the scheduled tasks entry.
+- Robot side: the telemetry node only subscribes to `/motion/motion_state` and publishes signed telemetry to `wondermeet/robot/<device_number>/state` at 1 Hz. The control node runs as a separate process, subscribes to `.../control` and accepts only `state` and `stop`. It verifies the signature, checks the device number / model / expiry time / session and sequence number, and checks the live state allowlist before executing. `stop` maps to `passive`, always has priority and needs no session. The node never disables a state automatically, nor does it switch to passive damping when it disconnects or exits; a person must handle that with an explicit emergency stop or the physical remote control.
+- Key: in the platform's `.env`, use `WONDERMEET_ENGINEAI_PM01_BRIDGE_TOKEN` (preferred) or `WONDERMEET_ENGINEAI_BRIDGE_TOKEN`; on the robot, store it in `~/.config/wondermeet/engineai_bridge_token` (mode 600). The configuration file (device number, broker address) is maintained by the user.
+- For build and run commands, safety prerequisites and the integration checklist, see the [EngineAI PM01 integration notes](docs/engineai-pm01-bridge.md) and the [bridge package README](bridge/ros2_ws/src/wondermeet_engineai_mqtt/README.md).
 
-### 场馆监控视频（go2rtc + WebRTC）
+### Venue monitoring video (场馆监控视频, go2rtc + WebRTC)
 
-场馆摄像头不走机器人推帧通道，而是由后端拉起本地 **go2rtc** 视频网关：go2rtc 从摄像头拉 RTSP，H.264 不转码，直接以 WebRTC 推给浏览器。
+Venue cameras do not use the robot frame-pushing channel. Instead, the backend starts a local **go2rtc** video gateway, which pulls RTSP from the cameras and sends H.264 to the browser over WebRTC without transcoding.
 
-1. 下载 go2rtc Windows 版（`go2rtc_win64.zip`，GitHub AlexxIT/go2rtc Releases），把 `go2rtc.exe` 放到 `tools\go2rtc\go2rtc.exe`（该目录已在 `.gitignore`）。
-2. 在 `.env` 写摄像头账号：`WONDERMEET_CAMERA_USER=admin`、`WONDERMEET_CAMERA_PASSWORD=...`。默认按大华路径拉流（子码流 `subtype=1`，主码流 `subtype=0`），海康等其他品牌用 `WONDERMEET_CAMERA_SUB_PATH` / `WONDERMEET_CAMERA_MAIN_PATH` 改。
-3. `.\start.ps1` 启动后，后端自动生成 `backend/data/go2rtc.yaml` 并拉起 go2rtc；增删点位会自动重载。`.\stop.ps1` 会一并结束 go2rtc。
-4. 手机等其他设备观看时，Windows 防火墙需放行 WebRTC 端口 `8555`（TCP 和 UDP，可用 `WONDERMEET_WEBRTC_PORT` 改）。首次运行 go2rtc 时系统弹窗选「允许专用网络」即可。
+1. Download go2rtc for Windows (`go2rtc_win64.zip`, from GitHub AlexxIT/go2rtc Releases) and put `go2rtc.exe` at `tools\go2rtc\go2rtc.exe` (the directory is already in `.gitignore`).
+2. Put the camera account in `.env`: `WONDERMEET_CAMERA_USER=admin`, `WONDERMEET_CAMERA_PASSWORD=...`. Dahua paths are used by default (sub-stream `subtype=1`, main stream `subtype=0`); for Hikvision and other brands, change `WONDERMEET_CAMERA_SUB_PATH` / `WONDERMEET_CAMERA_MAIN_PATH`.
+3. After you run `.\start.ps1`, the backend generates `backend/data/go2rtc.yaml` and starts go2rtc. Adding or deleting camera points reloads it automatically. `.\stop.ps1` also stops go2rtc.
+4. To watch from phones or other devices, Windows Firewall must allow the WebRTC port `8555` (TCP and UDP; change it with `WONDERMEET_WEBRTC_PORT`). When the system prompt appears on the first go2rtc run, choose "Allow on private networks".
 
-安全设计：
+Security design:
 
-- 生成的 `go2rtc.yaml` 只含 `${WM_CAM_PASS}` 这类引用，密码只通过子进程环境变量传给 go2rtc，不落盘。
-- go2rtc 管理 API 只监听 `127.0.0.1:1984`，且每次启动生成随机口令（`local_auth`），网页无法改写它的配置；go2rtc 自带的 RTSP 转发服务（8554）已关闭。
-- 浏览器只把 SDP offer 发给 `POST /api/v1/cameras/{id}/webrtc`（`quality=sub|hd`），后端代为转发，前端拿不到 RTSP 地址和密码。
-- 视频不落盘、不录像，录像仍由现场 NVR 负责。
+- The generated `go2rtc.yaml` only contains references such as `${WM_CAM_PASS}`. The password is passed to go2rtc only through the child process environment and is never written to disk.
+- The go2rtc management API only listens on `127.0.0.1:1984`, with a random password generated at every start (`local_auth`), so web pages cannot rewrite its configuration. go2rtc's own RTSP relay service (8554) is disabled.
+- The browser only sends an SDP offer to `POST /api/v1/cameras/{id}/webrtc` (`quality=sub|hd`), and the backend forwards it. The frontend never receives the RTSP address or password.
+- Video is not written to disk or recorded; recording is still handled by the on-site NVR.
 
-注意事项：
+Notes:
 
-- 浏览器 WebRTC 只普遍支持 H.264。若某路黑屏而状态正常，到摄像头网页把对应码流编码改成 H.264（大华子码流通常默认 H.264，主码流可能是 H.265）。
-- 进入「场馆监控」页后所有卡片立即连接并持续实时播放（子码流），断线后自动重连（3 秒起逐次加倍，最长 1 分钟；浏览器不支持 H.265 时每分钟重试一次）；离开该页才断开。16 路子码流约 704×576，局域网带宽可承受，手机流量模式下注意用量。
-- 卡片右下角按钮可全屏：全屏时自动切到高清主码流，浏览器解不了（如 H.265）会在 8 秒内退回子码流；点卡片本身打开高清弹窗，弹窗里同样可全屏。
-- 接口：`GET /api/v1/cameras`（`status`: `ready` / `starting` / `error` / `unconfigured`，附 `status_reason`）、`GET /api/v1/cameras/gateway`、`POST /api/v1/cameras/{id}/webrtc`。同一 IP 不能重复登记（409）。
+- Only H.264 is widely supported by browser WebRTC. If a feed is black while its status is normal, change the encoding of that stream to H.264 on the camera's web page (Dahua sub-streams usually default to H.264, while main streams may be H.265).
+- When you open the "Venue monitoring" (场馆监控) page, all cards connect immediately and keep playing live (sub-stream). They reconnect automatically after a drop (starting at 3 seconds and doubling up to 1 minute; if the browser does not support H.265, it retries once a minute) and disconnect only when you leave the page. Sixteen sub-streams at about 704×576 are fine on a LAN, but watch your data usage on mobile networks.
+- The button at the bottom right of a card opens full screen, which switches to the HD main stream automatically and falls back to the sub-stream within 8 seconds if the browser cannot decode it (such as H.265). Tapping the card itself opens the HD dialog, which can also go full screen.
+- API: `GET /api/v1/cameras` (`status`: `ready` / `starting` / `error` / `unconfigured`, with `status_reason`), `GET /api/v1/cameras/gateway`, `POST /api/v1/cameras/{id}/webrtc`. The same IP cannot be registered twice (409).
 
-录像机（海康 NVR，只读）：
+Video recorder (Hikvision NVR, read-only):
 
-- 在 `.env` 写 `WONDERMEET_NVR_HOST=192.168.1.118`、`WONDERMEET_NVR_PASSWORD=...`（账号默认 `admin`）。后端通过 ISAPI（Digest 认证）只读取，不修改录像机任何设置。
-- 监控页显示录像机在线路数和硬盘状态（悬停徽标看型号、固件和每块硬盘）；每张卡片按 IP 对应录像机通道，显示「录像机 D15 在线/离线」。
-- 实时画面播不出来时（例如 Chrome 不支持 H.265），卡片自动改为显示录像机抓图：卡片每 5 秒刷新，高清弹窗和全屏每 2 秒刷新；实时画面恢复后自动切回视频。
-- 录像机状态缓存 10 秒，同一通道抓图缓存 2 秒并合并并发请求，最多 4 个请求同时打到录像机；密码错误（401）后暂停访问 5 分钟，避免录像机锁定账号。
-- 接口：`GET /api/v1/cameras/nvr`、`GET /api/v1/cameras/{id}/snapshot`（`image/jpeg`；录像机未配置 503，该 IP 不在录像机里 404）。
-- 排查录像机可用脚本：`scripts\probe_hik_nvr.py --scan`（找设备，不需要密码）、`--ip 192.168.1.118`（只读探测）。
+- Put `WONDERMEET_NVR_HOST=192.168.1.118` and `WONDERMEET_NVR_PASSWORD=...` in `.env` (the account defaults to `admin`). The backend only reads through ISAPI (Digest authentication) and never changes any recorder settings.
+- The monitoring page shows the number of online recorder channels and the disk status (hover over the badge for the model, firmware and each disk). Each card is matched to a recorder channel by IP and shows, for example, "Recorder D15 online / offline".
+- When live video cannot be played (for example, Chrome does not support H.265), the card automatically shows recorder snapshots instead: every 5 seconds on cards, and every 2 seconds in the HD dialog and full screen. It switches back to video once live playback recovers.
+- Recorder status is cached for 10 seconds. Snapshots of the same channel are cached for 2 seconds with concurrent requests merged, and at most 4 requests reach the recorder at once. After a wrong password (401), access pauses for 5 minutes so that the recorder does not lock the account.
+- API: `GET /api/v1/cameras/nvr`, `GET /api/v1/cameras/{id}/snapshot` (`image/jpeg`; 503 if the recorder is not configured, 404 if the IP is not on the recorder).
+- Scripts for troubleshooting the recorder: `scripts\probe_hik_nvr.py --scan` (find devices, no password needed), `--ip 192.168.1.118` (read-only probe).
 
-### 乐队控制（USB 无线模块）
+### Band control (乐队控制, USB wireless module)
 
-底部导航「乐队控制」用于智元（灵犀）乐队演出：连接 → 准备 → 选歌演奏 → 停止 → 结束。USB 无线模块（CH340 / WSN-31，默认 9600 8N1）插在**运行 WonderMeet 的系统电脑**上，由后端直接给乐队设备发指令，不经过 MQTT。
+"Band control" (乐队控制) in the bottom navigation runs AgiBot (Lingxi) band performances: connect → prepare → choose and play a song → stop → finish. The USB wireless module (CH340 / WSN-31, 9600 8N1 by default) is plugged into **the computer running WonderMeet**, and the backend sends commands directly to the band devices without going through MQTT.
 
-- 手机、平板和其他电脑连同一局域网，打开 `http://<系统电脑 IP>:8000` 就能完成全部操控，不需要 HTTPS，也不限浏览器；多台设备同时打开看到的是同一份状态。能打开网站的人都能操控乐队，请只在可信的局域网使用。
-- 演出流程在后端执行：手机锁屏、断网或关掉网页都不影响演奏、自动停止和播放列表。系统电脑不能关机或休眠。
-- 点「连接设备」时后端自动查找 CH340 串口；插了多个 CH340 设备时，在 `.env` 用 `WONDERMEET_BAND_PORT=COM3` 指定。提示串口被占用时，关闭系统电脑上正在用它的旧控制页或串口软件。
-- 系统只控制一支乐队，由 `backend/app/band/profiles.py` 的 `ACTIVE_BAND` 决定，当前是智元；改成 `UNITREE` 并重启后端就是宇树乐队。
-- 停止方式不同：宇树发广播 `FFFF`，同一信道上的所有设备都会收到；智元不用广播，逐个停止自己的 5 个地址，约需 3 秒。
-- 无线模块只发不收，页面状态只表示指令已发出。到歌曲时长后自动停止，也可以随时点「停止演奏」。
-- 播放列表：点歌曲右侧的加号（电脑上也可以右键歌曲）选「下一首播放」或「加到列表末尾」。当前歌曲放完 1 秒后发停止，再等 5 秒播下一首；人工停止不会接着播，列表保留。
-- 设备不回传播放进度，「放完」按歌曲时长判断，所有歌默认 5 分钟（`DEFAULT_SONG_SECONDS`）。个别歌的时长可在页面上填写，或在歌曲刚放完时点「刚放完，记录时长」，保存在后端数据目录的 `band-<乐队>.json`，所有设备通用。
-- 模块被拔出或后端重启后要重新点「连接设备」，并按上次状态恢复（演奏中断开的必须先停止）；播放列表不保留。
-- 接口：`GET /api/v1/band`（状态与日志）、`GET /api/v1/band/catalog`（曲目）、`POST /api/v1/band/commands`。`WONDERMEET_CONTROL_ENABLED=0` 时乐队控制也不能连接。
-- 曲目编号、BPM、进奏时间和歌手动作在 `backend/app/band/songs.py`，两队的设备地址在 `profiles.py`，发送间隔在 `service.py`，修改后重启后端即可。
+- Phones, tablets and other computers on the same LAN can do everything from `http://<system computer IP>:8000`, with no HTTPS and no browser restriction. All devices that open the page see the same state. Anyone who can open the site can control the band, so use it only on a trusted LAN.
+- The performance runs in the backend: locking the phone, losing the network or closing the page does not affect playing, automatic stop or the playlist. The system computer must not shut down or sleep.
+- When you tap "Connect device" (连接设备), the backend finds the CH340 serial port automatically. If several CH340 devices are plugged in, set the port in `.env` with `WONDERMEET_BAND_PORT=COM3`. If the port is reported as in use, close the old control page or serial tool that is using it on the system computer.
+- The system controls one band only, chosen by `ACTIVE_BAND` in `backend/app/band/profiles.py`. It is currently AgiBot; change it to `UNITREE` and restart the backend for the Unitree band.
+- The two bands stop differently: Unitree broadcasts `FFFF`, which reaches every device on the same channel; AgiBot does not broadcast and stops its 5 addresses one by one, which takes about 3 seconds.
+- The wireless module only sends and never receives, so the page status only means that a command has been sent. Playing stops automatically when the song duration is reached, or at any time with "Stop playing" (停止演奏).
+- Playlist: tap the plus sign to the right of a song (or right-click the song on a computer) and choose "Play next" (下一首播放) or "Add to end of list" (加到列表末尾). Stop is sent 1 second after the current song ends, and the next song starts 5 seconds later. After a manual stop, the next song does not start, and the list is kept.
+- Devices do not report playback progress, so the end of a song is judged by its duration, 5 minutes for every song by default (`DEFAULT_SONG_SECONDS`). You can enter the duration of a song on the page, or tap "Just finished, record duration" (刚放完，记录时长) right after it ends. It is saved in `band-<乐队>.json` (one file per band) in the backend data directory and shared by all devices.
+- If the module is unplugged or the backend restarts, tap "Connect device" again. The page recovers from the last state (if it disconnected while playing, you must stop first); the playlist is not kept.
+- API: `GET /api/v1/band` (status and log), `GET /api/v1/band/catalog` (songs), `POST /api/v1/band/commands`. With `WONDERMEET_CONTROL_ENABLED=0`, band control cannot connect either.
+- Song numbers, BPM, entry times and singer actions are in `backend/app/band/songs.py`, the device addresses of both bands in `profiles.py`, and the send interval in `service.py`. Restart the backend after changing them.
 
-### 机器人视频（相机推流）
+### Robot video (camera push)
 
-接管控制台里的「前视画面」不走场馆摄像头，而是由机器人侧的独立推帧桥把 JPEG 帧推给平台；平台只在内存里保留每台设备最新一帧，多开浏览器也只占一份带宽。协议细节见 `docs/robot-camera-channel.md`。
+The "front view" (前视画面) in the takeover console does not use venue cameras. A separate frame-pushing bridge on the robot sends JPEG frames to the platform. The platform keeps only the latest frame of each device in memory, so opening several browsers still uses only one stream of bandwidth from the robot. For protocol details, see `docs/robot-camera-channel.md`.
 
-- 推帧：`POST /api/v1/robots/{device_number}/camera/frames`，`Content-Type: image/jpeg`，头带 `X-Bridge-Token`（与遥测同一个 bridge token）和 `X-Device-Number`；单帧 ≤ 1 MiB、每台上限 30 fps，成功返回 `202`。
-- 读取：`GET .../camera`（状态）、`.../camera/snapshot`（单帧，无帧 204）、`.../camera/stream`（MJPEG）。控制台每 20 秒查询相机状态；超过 5 s 没有新帧视为断流，前端显示占位并按 20 秒间隔重查状态。MJPEG 默认 20 fps，可用 `WONDERMEET_STREAM_FPS` 调（1–30，非数字退回 20），改完重启后端。
-- 机器人侧（K1）：`booster@192.168.1.127:/home/booster/wondermeet_camera`，订阅 `/boostercamera/head/rgb`（NV12 544×448），8 fps、JPEG q70 约 37 KB/帧；`bash run.sh` 启动，`bash run.sh --dry-run --max-frames 3 --save-first /tmp/k1.jpg` 可离线自测。
-- 视频不落盘、不录像；推帧桥只发 HTTP，不订阅控制话题，控制链路和急停不受影响。
-- 自检：平台更新后 `GET /api/v1/robots/K1-002/camera` 返回 `available:true`、`width/height`，接管面板「前视画面」出图。
+- Push: `POST /api/v1/robots/{device_number}/camera/frames` with `Content-Type: image/jpeg` and the headers `X-Bridge-Token` (the same bridge token as telemetry) and `X-Device-Number`. Each frame is limited to 1 MiB and each robot to 30 fps; success returns `202`.
+- Read: `GET .../camera` (status), `.../camera/snapshot` (single frame, 204 if there is none), `.../camera/stream` (MJPEG). The console checks the camera status every 20 seconds. More than 5 s without a new frame counts as a lost stream; the frontend then shows a placeholder and rechecks every 20 seconds. MJPEG runs at 20 fps by default and can be changed with `WONDERMEET_STREAM_FPS` (1–30; non-numeric values fall back to 20); restart the backend after changing it.
+- Robot side (K1): `booster@192.168.1.127:/home/booster/wondermeet_camera`, subscribes to `/boostercamera/head/rgb` (NV12 544×448), 8 fps, JPEG q70, about 37 KB per frame. Start it with `bash run.sh`; test offline with `bash run.sh --dry-run --max-frames 3 --save-first /tmp/k1.jpg`.
+- Video is not written to disk or recorded. The bridge only sends HTTP and does not subscribe to control topics, so the control path and emergency stop are unaffected.
+- Self-check: after the platform is updated, `GET /api/v1/robots/K1-002/camera` returns `available:true` and `width/height`, and the "front view" in the takeover panel shows an image.
 
-### MQTT / C++ ROS2 接入（当前推荐）
+### MQTT / C++ ROS2 integration (currently recommended)
 
-链路：G1 的 C++ ROS2 发送节点 → 192.168.1.128:1883 Mosquitto → 本地 C++ ROS2 接收节点 → FastAPI 验签 / SQLite / 前端。后端自动管理 C++ 接收节点的启动、退出和异常重启，不需要单独启动消费者。Mosquitto 由已启用的系统服务启动；它不是 Python/C++ 后端进程的一部分。
+Path: C++ ROS2 sender node on the G1 → Mosquitto at 192.168.1.128:1883 → local C++ ROS2 receiver node → FastAPI signature verification / SQLite / frontend. The backend manages the start, exit and crash restart of the C++ receiver, so there is no separate consumer to start. Mosquitto is started by an enabled system service; it is not part of the Python / C++ backend processes.
 
-本机的 `.env` 已生成随机共享密钥（权限 600，已被 Git 忽略），`bash start.sh` 会自动加载。密钥已同步到 G1 的 `~/.config/wondermeet/bridge_token`（权限 600）。密钥不写进源码、YAML、启动参数或 MQTT 消息；节点用 HMAC-SHA256 签名，后端验证签名、设备编号、采集时间和状态字段。Mosquitto 当前沿用可信局域网的匿名监听；HMAC 验证消息来源和完整性，不加密遥测数据，也不是 Broker 登录口令。
+A random shared key has been generated in this machine's `.env` (mode 600, ignored by Git), and `bash start.sh` loads it automatically. The key has been synced to `~/.config/wondermeet/bridge_token` on the G1 (mode 600). It is never written to source code, YAML, launch arguments or MQTT messages. Nodes sign with HMAC-SHA256, and the backend verifies the signature, device number, collection time and state fields. Mosquitto currently uses anonymous listening on a trusted LAN. HMAC verifies the origin and integrity of messages; it does not encrypt telemetry and is not a broker login password.
 
-电脑端只需：
+On the computer, just run:
 
 ```bash
 cd /home/yixiao/wondermeet
 bash start.sh
 ```
 
-前端访问 `http://192.168.1.128:8000`。`GET /api/v1/health` 的 `mqtt` 字段给出连接、订阅、接收 / 拒绝计数。配置 `WONDERMEET_MQTT_HOST` 时自动跳过真实 G1 的旧 HTTP 轮询，保留演示设备刷新；清空该变量可恢复 HTTP 模式。设备列表里需登记真实宇树 G1，编号与节点 `device_number` 相同。MQTT 按编号匹配，设备表中的 8091 端口仅供旧 HTTP 适配器使用，不是 MQTT Broker 端口。
+Open the frontend at `http://192.168.1.128:8000`. The `mqtt` field of `GET /api/v1/health` shows connection, subscription and accepted / rejected counts. When `WONDERMEET_MQTT_HOST` is set, the old HTTP polling of the real G1 is skipped automatically while demo devices keep refreshing; clear the variable to return to HTTP mode. A real Unitree G1 must be registered in the device list with the same number as the node's `device_number`. MQTT matches by number; port 8091 in the device table is only used by the old HTTP adapter and is not the MQTT broker port.
 
-独立 ROS2 包 `wondermeet_g1_mqtt` 位于 `bridge/ros2_ws/src/`，G1 已同步到 `/home/unitree/wondermeet_mqtt_ws/src/`，使用同一份源码，包含 g1_mqtt_node（机器人发送端）和 mqtt_receiver_node（本地接收端）。依赖 `rclcpp`、`unitree_hg`、`libmosquitto-dev`、`nlohmann-json3-dev`、`libssl-dev`，首次构建：
+The standalone ROS2 package `wondermeet_g1_mqtt` is in `bridge/ros2_ws/src/` and has been synced to `/home/unitree/wondermeet_mqtt_ws/src/` on the G1. Both use the same source, which contains g1_mqtt_node (robot sender) and mqtt_receiver_node (local receiver). It depends on `rclcpp`, `unitree_hg`, `libmosquitto-dev`, `nlohmann-json3-dev` and `libssl-dev`. First build:
 
 ```bash
 sudo apt install libmosquitto-dev nlohmann-json3-dev libssl-dev
@@ -210,168 +214,169 @@ cd ~/wondermeet_mqtt_ws
 bash build.sh
 ```
 
-本地也已编译同一个包，重建执行 `bash bridge/ros2_ws/build.sh`；本地依赖存于被忽略的 .deps/，G1 使用系统依赖。WONDERMEET_MQTT_TRANSPORT=cpp_ros2 使用 C++ ROS2 接收器；设为 python 使用同协议 Python 接收器。C++ 节点通过子进程管道向后端传递消息，数据库、鉴权和签名验证仍由 FastAPI 负责。
+The same package has been built locally; rebuild it with `bash bridge/ros2_ws/build.sh`. Local dependencies are in the ignored .deps/ directory, while the G1 uses system dependencies. WONDERMEET_MQTT_TRANSPORT=cpp_ros2 uses the C++ ROS2 receiver; setting it to python uses a Python receiver with the same protocol. The C++ node passes messages to the backend through a subprocess pipe; FastAPI still handles the database, authorization and signature verification.
 
-G1 端一条命令启动（已编译完成）：
+Start on the G1 with one command (already built):
 
 ```bash
 bash ~/wondermeet_mqtt_ws/start.sh
 ```
 
-也可标准 ROS2 启动：
+Or use the standard ROS2 launch:
 
 ```bash
 source ~/unitree_ros2/setup.sh
 source ~/wondermeet_mqtt_ws/install/setup.bash
 ros2 launch wondermeet_g1_mqtt g1_mqtt.launch.py
-# 或 ros2 run wondermeet_g1_mqtt g1_mqtt_node --ros-args -p mqtt_host:=192.168.1.128
+# or: ros2 run wondermeet_g1_mqtt g1_mqtt_node --ros-args -p mqtt_host:=192.168.1.128
 ```
 
-参数见包内 `config/g1.yaml`：设备编号、Broker 地址 / 端口、话题、发布周期、LowState / BMS 超时。修改 YAML 后重新构建；或复制配置后用 `bash start.sh config:=/绝对路径/g1.yaml`。`UNITREE_ROS_SETUP` 可指定本机的宇树 ROS2 环境脚本。
+Parameters are in the package's `config/g1.yaml`: device number, broker address / port, topic, publish interval and LowState / BMS timeouts. Rebuild after changing the YAML, or copy the configuration and run `bash start.sh config:=/absolute/path/g1.yaml`. `UNITREE_ROS_SETUP` can point to the Unitree ROS2 environment script on your machine.
 
-每秒发送一条到 `wondermeet/robot/G1-001/state`（QoS 1、不保留消息）。LowState 超时或 tick 停止更新时暂停发布；BMS 超时则电量为 null。后端忽略重复 / 倒序状态，超时按既有规则转为 stale / offline。电量来自 BMS soc，温度为电机温度最大值，mode_machine 保留原始代码，健康与故障映射未验证，因此健康保持 unknown。仅订阅两个状态话题，不发布机器人控制消息。
+One message per second is sent to `wondermeet/robot/G1-001/state` (QoS 1, not retained). Publishing pauses when LowState times out or its tick stops updating; if the BMS times out, the battery level is null. The backend ignores duplicate / out-of-order states, and timeouts change the status to stale / offline under the existing rules. The battery level comes from BMS soc, the temperature is the highest motor temperature, and mode_machine keeps the raw code. Health and fault mapping are unverified, so health stays unknown. The node only subscribes to two state topics and publishes no robot control messages.
 
-旧 bridge/g1_mqtt_publisher.py 和 bridge/mqtt_consumer.py 仅保留历史参考，使用旧的未签名协议，不要与新节点同时运行。
+The old bridge/g1_mqtt_publisher.py and bridge/mqtt_consumer.py are kept only for reference. They use the old unsigned protocol; do not run them together with the new nodes.
 
-签名协议（UTF-8）：外层 `{"payload":"原始 JSON 字符串","signature":"小写十六进制 HMAC-SHA256"}`；内层沿用 `wondermeet.g1.v1` / `brand` / `model` / `device_number` / `state`，可选 `source_ip`（发送端自身局域网 IP）。MQTT 报文不携带发送方地址，因此设备卡片上的「上报 IP」来自该字段：平台单独存一列，前端优先显示它，登记的 IP 保持不变（它仍是 HTTP 轮询目标，也参与 `real_endpoint` 唯一约束）。字段缺失或不是可信局域网地址时，前端回退显示登记 IP。高擎桥接节点已支持，宇树 C++ 节点暂未上报。
+Signing protocol (UTF-8): the outer layer is `{"payload":"raw JSON string","signature":"lowercase hexadecimal HMAC-SHA256"}`. The inner layer keeps `wondermeet.g1.v1` / `brand` / `model` / `device_number` / `state`, with an optional `source_ip` (the sender's own LAN IP). MQTT messages do not carry the sender's address, so the "Reported IP" (上报 IP) on the device card comes from this field. The platform stores it in a separate column and the frontend shows it first; the registered IP stays unchanged (it is still the HTTP polling target and part of the `real_endpoint` unique constraint). If the field is missing or is not a trusted LAN address, the frontend falls back to the registered IP. The Hightorque bridge node supports this field; the Unitree C++ node does not report it yet.
 
-## 本地启动
+## Run locally
 
-需要 Node.js 20.19+ / 22.12+（建议使用当前已配置的 Node 26）以及 Python 3.10+。已构建的前端位于 `frontend/dist`，首次运行只需启动后端。
+Requires Node.js 20.19+ / 22.12+ (the currently configured Node 26 is recommended) and Python 3.10+. The built frontend is in `frontend/dist`, so only the backend needs to be started for the first run.
 
 ```bash
 cd /home/yixiao/wondermeet
 bash start.sh
 ```
 
-电脑访问 `http://localhost:8000`，接口文档 `http://localhost:8000/docs`。
+Open `http://localhost:8000` on the computer; the API documentation is at `http://localhost:8000/docs`.
 
-如果 WonderMeet 已在指定端口运行，再执行 `bash start.sh` 会提示现有访问地址并正常退出，不会重复创建进程。若端口被其他程序占用，可使用 `PORT=8001 bash start.sh`；此时访问 `http://localhost:8001`。
+If WonderMeet is already running on the chosen port, running `bash start.sh` again shows the existing address and exits normally without creating another process. If another program is using the port, run `PORT=8001 bash start.sh` and open `http://localhost:8001`.
 
-移动整个项目目录前，请先在原服务终端按 Ctrl+C 停止服务，移动后再从新目录执行 `bash start.sh`。运行中的 Python 进程会保留启动时的绝对资源路径，目录移动后必须重启。启动脚本会同时检查接口与首页，避免只因接口正常就误判网页可用。
+Before moving the project directory, stop the service with Ctrl+C in its terminal, then run `bash start.sh` from the new directory. A running Python process keeps the absolute resource paths from when it started, so it must be restarted after a move. The startup script checks both the API and the home page, so a working API alone is not mistaken for a working web page.
 
-手机连接同一个 Wi-Fi，访问 `http://电脑的局域网IP:8000`。当前开发电脑检测到的地址为 `192.168.1.128`，网络变化后需要重新确认；还需电脑防火墙允许 8000 端口、Wi-Fi 未启用客户端隔离。浏览器打开同一服务时，「连接设置」的后端地址保持留空。
+On a phone connected to the same Wi-Fi, open `http://<computer's LAN IP>:8000`. The address detected on the current development computer is `192.168.1.128`; check it again if the network changes. The computer's firewall must allow port 8000, and client isolation must be off on the Wi-Fi. When the browser opens the same service, leave the backend address in "Connection settings" (连接设置) empty.
 
-启动脚本只在缺少 `frontend/dist` 时构建；修改前端后运行 `cd frontend && npm run build`，然后重启服务。已打开的页面会在 15 秒内自动切换到新构建：`index.html` 以 `Cache-Control: no-store` 返回，前端每 15 秒比对 `/api/v1/health` 的 `frontend_build`（即 dist 里引用的 bundle 名），不一致就 `location.reload()`。
+The startup script only builds the frontend when `frontend/dist` is missing. After changing the frontend, run `cd frontend && npm run build` and restart the service. Open pages switch to the new build within 15 seconds: `index.html` is returned with `Cache-Control: no-store`, and every 15 seconds the frontend compares the `frontend_build` in `/api/v1/health` (the bundle name referenced in dist) and calls `location.reload()` if they differ.
 
-开发时可用两个终端：
+For development, use two terminals:
 
 ```bash
-# 项目目录，后端
+# Project directory: backend
 .venv/bin/python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 
-# frontend/，Vite 自动代理 /api 到 8000
+# frontend/: Vite proxies /api to 8000 automatically
 npm run dev
 ```
 
-### Windows 本机启动
+### Run on Windows
 
-`start.sh` 依赖 bash 和 Linux 版 `.venv`，Windows 上改用等价的 `start.ps1`（把项目拷到 Windows 时，`frontend/dist` 可直接复用，无需重新构建前端）。
+`start.sh` needs bash and a Linux `.venv`. On Windows, use the equivalent `start.ps1` (when copying the project to Windows, `frontend/dist` can be reused without rebuilding).
 
 ```powershell
 cd C:\path\to\wondermeet
-.\start.ps1                # 或双击 start.cmd
+.\start.ps1                # or double-click start.cmd
 ```
 
-- 首次运行自动用系统 Python 3.10+ 创建 `.venv-win`（Linux 的 `.venv` 在 Windows 上不可用，故单独建目录）并安装 `backend/requirements.txt`。没有 Python 时先安装并勾选 Add python.exe to PATH，或用 `$env:WONDERMEET_PYTHON` 指定解释器。
-- 若被执行策略拦截，用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1`。
-- 默认关闭 MQTT：`.env` 里的 `WONDERMEET_MQTT_TRANSPORT=cpp_ros2` 依赖 Linux 编译的 ROS2 接收节点，Windows 无法启动。需要连 Broker 时用 `.\start.ps1 -Mqtt`（Python 传输，仍需本机/局域网可达的 Mosquitto）。
-- `-Port 8001` 换端口；`-Rebuild` 强制 `npm ci` + `npm run build` 重建前端（`node_modules` 是跨平台安装的，从 Linux 拷来的目录必须先 `npm ci`）。
-- 手机访问需在 Windows 防火墙放行该端口：`New-NetFirewallRule -DisplayName WonderMeet -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow`（管理员 PowerShell）。
-- 测试：`.\.venv-win\Scripts\python.exe -m pytest backend\tests -q`。
+- The first run creates `.venv-win` with the system's Python 3.10+ (the Linux `.venv` does not work on Windows, so a separate directory is used) and installs `backend/requirements.txt`. If Python is missing, install it with "Add python.exe to PATH" checked, or set the interpreter with `$env:WONDERMEET_PYTHON`.
+- If the execution policy blocks it, use `powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1`.
+- MQTT is off by default: `WONDERMEET_MQTT_TRANSPORT=cpp_ros2` in `.env` depends on a ROS2 receiver built for Linux, which cannot start on Windows. To connect to a broker, use `.\start.ps1 -Mqtt` (Python transport; a Mosquitto reachable locally or on the LAN is still required).
+- `-Port 8001` changes the port. `-Rebuild` forces `npm ci` + `npm run build` to rebuild the frontend (`node_modules` is platform-specific, so a directory copied from Linux needs `npm ci` first).
+- For phone access, allow the port in Windows Firewall: `New-NetFirewallRule -DisplayName WonderMeet -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow` (administrator PowerShell).
+- Tests: `.\.venv-win\Scripts\python.exe -m pytest backend\tests -q`.
 
-#### Windows 停止
+#### Stop on Windows
 
 ```powershell
-.\stop.ps1               # 停掉本目录启动的所有后端，Mosquitto 服务保留（开机自启，机器人还在用）
-.\stop.ps1 -Port 8001    # 只停用 --port 8001 启动的那个实例
-.\stop.ps1 -DryRun       # 只预览会结束哪些进程，不动手
-.\stop.ps1 -StopBroker   # 连 1883 的 Broker 一起停；停 Mosquitto 服务需要管理员 shell
+.\stop.ps1               # stop all backends started from this directory; the Mosquitto service keeps running (it starts on boot and robots still use it)
+.\stop.ps1 -Port 8001    # stop only the instance started with --port 8001
+.\stop.ps1 -DryRun       # preview which processes would be stopped, without stopping them
+.\stop.ps1 -StopBroker   # also stop the broker on 1883; stopping the Mosquitto service needs an administrator shell
 ```
 
-或双击 `stop.cmd`。脚本按「命令行含 `backend.app.main` + `uvicorn` 且引用本目录 `.venv-win`」识别进程，不会误杀其他 Python。注意 Windows 的 `.venv-win\Scripts\python.exe` 只是个启动器，真正监听端口的是它派生的子进程（基础解释器），所以脚本会先杀子进程再由父进程收尾，避免“显示停了但端口还被占”。端口若被别的程序占用会明确报出来而不动手。停完会提示用哪个命令重新启动（`.env` 配了 MQTT 就提示 `.\start.ps1 -Mqtt`）。
+Or double-click `stop.cmd`. The script identifies processes whose command line contains `backend.app.main` + `uvicorn` and refers to this directory's `.venv-win`, so other Python processes are not killed. On Windows, `.venv-win\Scripts\python.exe` is only a launcher; the process that actually listens on the port is its child (the base interpreter). The script therefore stops the child first and then the parent, so the port is not left occupied after it reports success. If another program is using the port, the script says so and leaves it alone. When it finishes, it shows the command for starting again (`.\start.ps1 -Mqtt` if MQTT is configured in `.env`).
 
-#### Windows 上的 MQTT Broker
+#### MQTT broker on Windows
 
-发送端日志里的 `MQTT connection refused (rc)` / `MQTT disconnected; retrying` 是**连不上 Broker**，与后端验签无关；先确认 192.168.1.128:1883 真有进程在监听（`Get-NetTCPConnection -LocalPort 1883 -State Listen`）。
+`MQTT connection refused (rc)` / `MQTT disconnected; retrying` in the sender's log means it **cannot reach the broker**, which has nothing to do with backend signature verification. First check that a process is really listening on 192.168.1.128:1883 (`Get-NetTCPConnection -LocalPort 1883 -State Listen`).
 
-推荐安装 Mosquitto（之后作为系统服务随 Windows 自启）：
+Installing Mosquitto is recommended (it then starts with Windows as a system service):
 
 ```powershell
 winget install EclipseFoundation.Mosquitto
-# 注意：2.x 安装包自带的 mosquitto.conf 只有注释，等价于「只听 127.0.0.1、不允许匿名」，
-# 局域网里的机器人连过来仍然是 connection refused / not authorized。
+# Note: the mosquitto.conf shipped with 2.x contains only comments, which means
+# "listen on 127.0.0.1 only, no anonymous access". Robots on the LAN will still get
+# connection refused / not authorized.
 ```
 
-装完后**用管理员 PowerShell**跑一次项目里的配置脚本（改成 `0.0.0.0:1883` + 允许匿名 + 重启服务 + 放行防火墙，可重复执行）：
+After installing, run the project's setup script once in an **administrator PowerShell** (it switches to `0.0.0.0:1883` + anonymous access, restarts the service and opens the firewall; it can be run repeatedly):
 
 ```powershell
 cd C:\Users\23660\Desktop\wondermeet
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-mosquitto.ps1
 ```
 
-脚本会备份原 `mosquitto.conf`（`mosquitto.conf.bak-wondermeet`）、停掉占用 `0.0.0.0:1883` 的临时 Broker，并校验服务确实监听在 `0.0.0.0:1883`。
+The script backs up the original `mosquitto.conf` (`mosquitto.conf.bak-wondermeet`), stops any temporary broker occupying `0.0.0.0:1883`, and verifies that the service is really listening on `0.0.0.0:1883`.
 
-完全不想提权时，可以用已安装的 Mosquitto 自带配置启动一个前台实例（Windows 允许多个进程分别绑定 `0.0.0.0` 与 `127.0.0.1` 的同一端口）：
-
-```powershell
-& "C:\Program Files\mosquitto\mosquitto.exe" -c scripts\mosquitto.conf -v   # 保持窗口不要关
-```
-
-或改用随项目的 amqtt 开发用 Broker：
+To avoid administrator rights entirely, start a foreground instance of the installed Mosquitto with the project's configuration (Windows allows different processes to bind the same port on `0.0.0.0` and `127.0.0.1`):
 
 ```powershell
-.\.venv-win\Scripts\python.exe -m pip install amqtt        # 仅需一次
-.\.venv-win\Scripts\amqtt.exe -c scripts\mqtt_broker.yaml  # 保持这个窗口不要关
-.\start.ps1 -Mqtt                                          # 另一个窗口
+& "C:\Program Files\mosquitto\mosquitto.exe" -c scripts\mosquitto.conf -v   # keep this window open
 ```
 
-不带机器人也能验证整条链路（用 `.env` 的共享密钥签一帧 G1 数据发到同一主题）：
+Or use the amqtt development broker configured in the project:
+
+```powershell
+.\.venv-win\Scripts\python.exe -m pip install amqtt        # only once
+.\.venv-win\Scripts\amqtt.exe -c scripts\mqtt_broker.yaml  # keep this window open
+.\start.ps1 -Mqtt                                          # in another window
+```
+
+You can verify the whole path without a robot (this signs a G1 frame with the shared key in `.env` and publishes it to the same topic):
 
 ```powershell
 .\.venv-win\Scripts\python.exe scripts\publish_test_telemetry.py --count 3
 .\.venv-win\Scripts\python.exe scripts\publish_test_telemetry.py --host 127.0.0.1 --number G1-001
 ```
 
-`GET /api/v1/health` 的 `mqtt` 字段给出 `connected` / `subscribed` / `accepted` / `rejected`；被拒时后端日志现在会打印具体原因，例如 `Rejected MQTT telemetry (ValueError: Invalid signature)`、`... (ValueError: Register the real G1 before ingesting telemetry)` 或 `... (ValueError: MQTT topic identity mismatch)`。
+The `mqtt` field of `GET /api/v1/health` shows `connected` / `subscribed` / `accepted` / `rejected`. When a message is rejected, the backend log now prints the exact reason, such as `Rejected MQTT telemetry (ValueError: Invalid signature)`, `... (ValueError: Register the real G1 before ingesting telemetry)` or `... (ValueError: MQTT topic identity mismatch)`.
 
-## 连接真实 G1：IP 之外还需要采集服务
+## Connecting a real G1: an IP is not enough, a collector is also required
 
-**下面是保留的 SDK2 → HTTP 旧适配方式；当前推荐使用已接入实体 G1 的 C++ ROS2 → MQTT。** 不能仅凭 IP 能 ping 通，就把机器人显示为在线或无故障。
+**This section describes the retained SDK2 → HTTP adapter. The recommended method is now C++ ROS2 → MQTT, which is already connected to a physical G1.** A robot must not be shown as online or fault-free just because its IP responds to ping.
 
-G1 官方 SDK2 使用 DDS；本项目不假定原生机器人提供 HTTP `/v1/state`。随项目提供的 `bridge/g1_bridge.py` 在能够读取指定 G1 DDS 的开发计算机或机载计算机运行，将状态转换为平台协议。
+The official G1 SDK2 uses DDS; this project does not assume that the stock robot provides an HTTP `/v1/state`. The included `bridge/g1_bridge.py` runs on a development or onboard computer that can read the target G1's DDS, and converts its state to the platform protocol.
 
 ```text
-G1 的 rt/lowstate
-      ↓ SDK2 / DDS（按实际网卡、域与网络环境配置）
-G1 只读采集服务 :8091/v1/state
-      ↓ 场馆 Wi-Fi / HTTP
-WonderMeet 后端 :8000 → 网页
+G1 rt/lowstate
+      ↓ SDK2 / DDS (configured for the actual interface, domain and network)
+G1 read-only collector :8091/v1/state
+      ↓ venue Wi-Fi / HTTP
+WonderMeet backend :8000 → web page
 ```
 
-1. 按宇树官方文档安装 SDK2 Python 及其 CycloneDDS 依赖。
-2. 确认开发计算机能够读到唯一一台 G1 的 `rt/lowstate`，不要运行会切换运动模式或发送控制命令的示例。
-3. 在该计算机运行（网卡名必须按实际情况修改）：
+1. Install SDK2 Python and its CycloneDDS dependency following Unitree's official documentation.
+2. Confirm that the development computer can read `rt/lowstate` from exactly one G1. Do not run examples that switch motion modes or send control commands.
+3. On that computer, run the following (change the interface name to match your system):
 
 ```bash
 python3 bridge/g1_bridge.py --interface eth0 --domain 0 --number G1-001 --port 8091
 ```
 
-4. 在网页添加设备，填 `G1-001`、采集服务主机 IP 和端口 `8091`。如果采集服务在机器人机载计算机上运行，填对应主机的 IP；不是任意一个原生机器人 IP。
-5. 收到有效新鲜数据后才显示在线。未收到 DDS 数据时，采集服务返回 503；接错编号、旧数据、协议不符均不会刷新在线时间。
+4. Add the device on the web page with `G1-001`, the IP of the collector host and port `8091`. If the collector runs on the robot's onboard computer, enter that host's IP; it is not the IP of just any stock robot.
+5. The device is shown as online only after valid, fresh data arrives. Without DDS data the collector returns 503. A wrong number, old data or a protocol mismatch never refreshes the online time.
 
-**多机注意**：SDK 的示例话题不是按本平台的 IP/编号天然隔离。多台 G1 处于同一 DDS 网络时，不能把收到的任意一台数据贴到指定编号。需要按官方支持方式实现网卡 / 域 / 网络隔离，或每台部署独立的机载采集服务。不同采集主机使用相同端口没有问题。
+**Multiple robots**: the SDK's example topics are not naturally isolated by this platform's IP / number. When several G1s share a DDS network, data from an arbitrary robot must not be assigned to a given number. Isolate them by interface / domain / network in an officially supported way, or deploy a separate onboard collector on each robot. Different collector hosts can use the same port.
 
-### 当前 G1 映射范围
+### Current G1 mapping scope
 
-仅订阅 `unitree_hg.msg.dds_.LowState_` / `rt/lowstate`，利用 tick 判断是否有新数据；温度取可用电机温度的最大值。
+Only `unitree_hg.msg.dds_.LowState_` / `rt/lowstate` is subscribed to. The tick is used to detect new data, and the temperature is the highest available motor temperature.
 
-电池、工作模式、完整故障码未作未经验证的推断，字段保持 `null` / `unknown`。因此当前实体接入不能承诺“整机无故障”；需要现场确认型号、固件及相关诊断话题，再扩展映射。采集器中没有 `ChannelPublisher`、模式切换、低层控制或运动指令。
+Battery, operating mode and full fault codes are not inferred without verification; those fields stay `null` / `unknown`. The current integration therefore cannot promise that "the whole robot is fault-free". The model, firmware and related diagnostic topics must be confirmed on site before the mapping is extended. The collector contains no `ChannelPublisher`, mode switching, low-level control or motion commands.
 
-### 采集服务协议
+### Collector protocol
 
 ```http
-GET http://采集主机IP:8091/v1/state
+GET http://<collector host IP>:8091/v1/state
 ```
 
 ```json
@@ -387,54 +392,54 @@ GET http://采集主机IP:8091/v1/state
     "operating_state": "unknown",
     "temperature": null,
     "faults": [],
-    "diagnostic_scope": "填写已验证的诊断覆盖范围"
+    "diagnostic_scope": "describe the verified diagnostic coverage"
   }
 }
 ```
 
-上面时间仅是协议示例；实际必须使用当前采集时间、包含时区，电脑与采集主机需校时。后端拒绝比当前早 30 秒以上、或未来 15 秒以上的消息。显示状态按接收时间和采集时间两者中较旧者计算：5 秒内在线，5–15 秒数据超时，超过 15 秒离线。未收到过状态显示待接入，支持的 G1 查询失败后显示离线。健康状态在数据超时 / 离线时变为未知。
+The time above is only a protocol example. Use the actual collection time with a time zone, and keep the clocks of the computer and the collector host in sync. The backend rejects messages more than 30 seconds old or more than 15 seconds in the future. The displayed status uses the older of the receive time and the collection time: online within 5 seconds, data timeout from 5 to 15 seconds, and offline after 15 seconds. A device that has never reported shows as waiting for connection, and a supported G1 shows as offline when a query fails. Health becomes unknown when data times out or the device is offline.
 
-## API 入口
+## API endpoints
 
-| 方法 | 路径 | 功能 |
+| Method | Path | Function |
 |---|---|---|
-| GET | `/api/v1/health` | 服务健康 |
-| GET | `/api/v1/brands` | 品牌列表 |
-| GET / POST | `/api/v1/robots` | 查询 / 添加设备 |
-| GET / PATCH / DELETE | `/api/v1/robots/{id}` | 详情 / 改名称或型号（`{"name": "新名称", "model": "Mini Pi"}`，两者至少一项，不动编号、IP 等登记信息） / 删除（连同采集历史，释放编号与 IP + 端口） |
-| POST | `/api/v1/robots/{id}/refresh` | 立即查询采集服务 |
-| GET | `/api/v1/robots/{id}/telemetry?limit=30` | 采集历史 |
-| POST | `/api/v1/robots/{id}/telemetry` | 推送状态，需 `X-Bridge-Token` |
-| GET | `/api/v1/schedules/catalog?brand=booster` | 定时任务可选型号、机器人和动作/状态白名单 |
-| GET / POST | `/api/v1/schedules` | 定时任务列表 / 新建 |
-| GET / PUT / DELETE | `/api/v1/schedules/{id}` | 定时任务详情 / 替换 / 删除 |
-| POST | `/api/v1/schedules/{id}/start` | 打开开关并执行定时任务 |
-| POST | `/api/v1/schedules/{id}/stop` | 关闭开关、停止并停用定时任务 |
-| POST / DELETE | `/api/v1/demo` | 载入 / 清除演示 |
-| GET / POST | `/api/v1/cameras` | 监控点位 |
-| DELETE | `/api/v1/cameras/{id}` | 删除监控点位 |
+| GET | `/api/v1/health` | Service health |
+| GET | `/api/v1/brands` | Brand list |
+| GET / POST | `/api/v1/robots` | List / add devices |
+| GET / PATCH / DELETE | `/api/v1/robots/{id}` | Details / change name or model (`{"name": "New name", "model": "Mini Pi"}`, at least one of the two; number, IP and other registration data are unchanged) / delete (including telemetry history; frees the number and IP + port) |
+| POST | `/api/v1/robots/{id}/refresh` | Query the collector immediately |
+| GET | `/api/v1/robots/{id}/telemetry?limit=30` | Telemetry history |
+| POST | `/api/v1/robots/{id}/telemetry` | Push a state; requires `X-Bridge-Token` |
+| GET | `/api/v1/schedules/catalog?brand=booster` | Models, robots and the action / state allowlist available to scheduled tasks |
+| GET / POST | `/api/v1/schedules` | List / create scheduled tasks |
+| GET / PUT / DELETE | `/api/v1/schedules/{id}` | Scheduled task details / replace / delete |
+| POST | `/api/v1/schedules/{id}/start` | Turn the switch on and run the task |
+| POST | `/api/v1/schedules/{id}/stop` | Turn the switch off, stop and disable the task |
+| POST / DELETE | `/api/v1/demo` | Load / clear the demo |
+| GET / POST | `/api/v1/cameras` | Camera points |
+| DELETE | `/api/v1/cameras/{id}` | Delete a camera point |
 
-HTTP 推送接口为其他适配器保留，令牌使用 `WONDERMEET_BRIDGE_TOKEN` 环境变量，未配置时在 SQLite settings 中生成。旧 HTTP bridge 使用轮询；新 MQTT 接入直接写入同一快照服务，使用同一个共享密钥验签。
+The HTTP push endpoint is kept for other adapters. Its token comes from the `WONDERMEET_BRIDGE_TOKEN` environment variable; if unset, one is generated in the SQLite settings. The old HTTP bridge uses polling; the new MQTT integration writes directly to the same snapshot service and is verified with the same shared key.
 
-## 后续移植手机 App
+## Porting to a mobile app later
 
-已采用移动端布局、安全区间距、触摸控件与前后端 API 分离，并附 `frontend/capacitor.config.ts`。这是打包入口，不是已经生成的 APK / IPA。确认应用标识后，后续安装 `@capacitor/android` / `@capacitor/ios`，运行 `npx cap add android` / `npx cap add ios` 并同步 dist，再用 Android Studio / Xcode 签名构建。
+The project already uses a mobile layout, safe-area spacing, touch controls and separate frontend / backend APIs, and includes `frontend/capacitor.config.ts`. This is a packaging entry point, not a finished APK / IPA. Once the app identifier is decided, install `@capacitor/android` / `@capacitor/ios`, run `npx cap add android` / `npx cap add ios`, sync dist, and then sign and build with Android Studio / Xcode.
 
-应用商店版本还需完成正式身份认证、HTTPS、原生局域网权限、隐私声明、签名和审核。iOS 构建需要 macOS / Xcode。不要把本地数据库或开发用 HTTP 直接当成正式服务。原生包装访问独立后端时，需要配置后端地址、明确 CORS 来源及平台网络权限。
+An app store version also needs real authentication, HTTPS, native LAN permissions, a privacy statement, signing and review. iOS builds require macOS / Xcode. Do not use the local database or the development HTTP server as a production service. When a native wrapper accesses a separate backend, configure the backend address, explicit CORS origins and the platform's network permissions.
 
-## 测试与配置
+## Tests and configuration
 
 ```bash
 .venv/bin/python -m pytest backend/tests -q
 cd frontend && npm run build
 ```
 
-本地数据库默认保存在 `backend/data/wondermeet.db`。环境配置示例见 `.env.example`，`start.sh` 自动加载 `.env`；直接启动 uvicorn 时需自行 export。完整重装前端可用 `npm ci`，Python 环境的本次精确依赖见 `backend/requirements.lock.txt`。
+The local database is stored in `backend/data/wondermeet.db` by default. See `.env.example` for configuration examples. `start.sh` loads `.env` automatically; export the variables yourself when starting uvicorn directly. Use `npm ci` for a full frontend reinstall; the exact Python dependencies are in `backend/requirements.lock.txt`.
 
-当前是可信局域网开发原型，Web CRUD 没有正式鉴权。不要直接暴露到公网。
+This is a development prototype for a trusted LAN, and the web CRUD has no real authentication. Do not expose it directly to the public internet.
 
-## 宇树官方源码参考
+## Official Unitree source references
 
-- SDK2 Python：https://github.com/unitreerobotics/unitree_sdk2_python
-- G1 低层示例（只参考状态订阅，勿照搬运动控制）：https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/example/g1/low_level/g1_low_level_example.py
-- G1 LowState 消息结构：https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/unitree_sdk2py/idl/unitree_hg/msg/dds_/_LowState_.py
+- SDK2 Python: https://github.com/unitreerobotics/unitree_sdk2_python
+- G1 low-level example (refer to the state subscription only; do not copy the motion control): https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/example/g1/low_level/g1_low_level_example.py
+- G1 LowState message structure: https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/unitree_sdk2py/idl/unitree_hg/msg/dds_/_LowState_.py
