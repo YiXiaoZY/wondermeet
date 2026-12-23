@@ -330,4 +330,4 @@ rosparam get /fsm_mqtt_bridge
 | [main.py](../../backend/app/main.py) | 平台校验、验签和 API |
 | [mqtt_ingest.py](../../backend/app/mqtt_ingest.py) | 接收器与进程管理 |
 | [test_api.py](../../backend/tests/test_api.py) | 现有 API 与 MQTT 协议测试 |
-| [项目 README](../../README.md) | 平台启动和整体结构 |
+| [项目 README](../../README.zh-CN.md) | 平台启动和整体结构 |
