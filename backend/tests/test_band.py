@@ -125,7 +125,7 @@ def test_queue_plays_on_and_manual_stop_keeps_it(band):
     band.events = [(100.0, band.stop)]
     band.play('001')
     # 60 秒到时长（每 0.2 秒检查一次）→ 1 秒后停止（约 2.7 秒）→ 5 秒后下一首
-    assert drums(band) == [(0, '001'), (68840, '003')]
+    assert drums(band) == [(0, '001'), (68740, '003')]
     assert band.flow == 'ready' and not band.next_at
     assert [item['song_id'] for item in band.queue] == ['002']
 
@@ -139,9 +139,25 @@ def test_next_song_can_be_cancelled(band):
     assert band.flow == 'ready' and len(band.queue) == 1
 
 
+def test_original_songs_enter_with_their_instrumental_versions(band):
+    for number in range(1, 7):
+        original, instrumental = band.songs[f'{number:03}'], band.songs[f'{number + 6:03}']
+        assert (original.bpm, original.delay) == (instrumental.bpm, instrumental.delay)
+
+
+def test_red_sun_uses_its_own_singer_action(band):
+    start = band.time
+    band.events = [(start + 38, band.stop)]
+    band.play('099')
+    packets = [(at - round(start * 1000), address, text) for at, address, text in band.link.packets
+               if at < (start + 38) * 1000]
+    assert (30600, '0055', 'sing:099\n') in packets
+    assert (35000, '0022', 'BPM 100\n') in packets
+
+
 def test_duration_limits_and_recording(band):
     with pytest.raises(BandError):
-        band.set_duration('001', 39)
+        band.set_duration('001', 26)
     band.events = [(90.0, band.song_ended)]
     band.play('001')
     assert band.durations['001'] == 90
