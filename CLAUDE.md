@@ -15,7 +15,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `backend/app/cameras.py`、`venue_video.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位与 WebRTC 信令代理、go2rtc 视频网关进程管理（`tools/go2rtc/go2rtc.exe`，密码只走环境变量）、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
 - `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`，定时任务测试在 `backend/tests/test_schedules.py`。
 - `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`，定时任务编辑器为 `SchedulePanel.vue`。
-- `backend/app/band/` — 乐队控制：后端经本机 USB 无线模块（CH340，pyserial）直接发指令，不走 MQTT 和 `capabilities.py` 白名单；演出流程在后端线程执行，网页只是遥控器。一次部署只控制一支乐队（`profiles.py` 的 `ACTIVE_BAND`，当前智元），曲目在 `songs.py`，发送间隔和节拍为现场实测值，不要随意改。测试在 `backend/tests/test_band.py`（虚拟时钟）。
+- `backend/app/band/` — 乐队控制：后端经本机 USB 无线模块（CH340，pyserial）直接发指令，不走 MQTT 和 `capabilities.py` 白名单；演出流程在后端线程执行，网页只是遥控器。页面可在宇树、智元间切换（`profiles.py` 的 `PROFILES`，首次启动用 `DEFAULT_BAND`，选择存 `band.json`），同一时刻只控制一支，操作请求要带 `band`，曲目在 `songs.py`，发送间隔和节拍为现场实测值，不要随意改。测试在 `backend/tests/test_band.py`（虚拟时钟）。
 - `frontend/src/band/show.ts`、`BandControl.vue` — 乐队控制页面，每秒轮询 `/api/v1/band`，支持多台设备同时操控。
 - `docs/` — 控制通道、定时任务、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
 - `bridge/ros2_ws/src/wondermeet_g1_mqtt/` — 宇树 G1 发送节点 + 平台端 `mqtt_receiver_node`。

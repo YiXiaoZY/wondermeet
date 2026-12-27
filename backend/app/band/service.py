@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .link import LinkError, LinkLost
-from .profiles import BandProfile
+from .profiles import PROFILES, BandProfile
 from .songs import DEFAULT_SONG_SECONDS, SINGER_FALLBACK, SINGER_LOAD_MS
 
 
@@ -54,6 +54,7 @@ ALLOWED = {
     'finish': ('ready', 'finish_failed'),
     'restore': RESTING_FLOWS,
     'select': ('disconnected', 'idle', 'ready', 'finished', 'prepare_failed'),
+    'switch': ('disconnected', 'idle', 'prepare_failed', 'ready', 'finish_failed', 'finished'),
 }
 # 断线或重启后要恢复到的状态：演奏中断开就必须先停止，准备中断开就要重新准备。
 RECOVERY = {'preparing': 'prepare_failed', 'playing': 'stop_failed', 'stopping': 'stop_failed',
@@ -78,25 +79,20 @@ class Run:
 
 class BandService:
     def __init__(self, profile: BandProfile, link, data_dir: Path, enabled: bool = True):
-        self.profile = profile
+        self.data_dir = Path(data_dir)
         self.link = link
         self.enabled = enabled
-        self.path = Path(data_dir) / f'band-{profile.id}.json'
-        self.songs = {song.id: song for song in profile.songs}
         self._lock = threading.RLock()  # 保护状态；等待和发送时不持有
         self._io = threading.Lock()  # 保证停止之后不会再漏发旧流程的包
         self._run = Run()
         self._closing = threading.Event()
         self.flow = 'disconnected'
-        self.recovery = 'idle'
         self.linking = False
         self.baud = 9600
-        self.song_id = profile.songs[0].id
         self.error = ''
         self.started_at = 0.0
         self.next_at = 0.0
-        self.queue: list[dict] = []
-        self.durations: dict[str, int] = {}
+        self._use(profile)
         self.log: list[dict] = []
         # 从时间戳开始编号，后端重启后网页仍能接上新日志。
         self._ids = int(time.time() * 1000)
@@ -114,16 +110,36 @@ class BandService:
         threading.Thread(target=work, name='band-flow', daemon=True).start()
 
     # ------------------------------------------------------------ 存储 ----
-    def initialize(self):
+    def _use(self, profile: BandProfile):
+        self.profile = profile
+        self.path = self.data_dir / f'band-{profile.id}.json'
+        self.songs = {song.id: song for song in profile.songs}
+        self.song_id = profile.songs[0].id
+        self.recovery = 'idle'
+        self.queue: list[dict] = []
+        self.durations: dict[str, int] = {}
+
+    @staticmethod
+    def _read(path: Path) -> dict:
         try:
-            saved = json.loads(self.path.read_text(encoding='utf-8'))
+            saved = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
-            return
-        if not isinstance(saved, dict):
-            return
+            return {}
+        return saved if isinstance(saved, dict) else {}
+
+    def initialize(self):
+        chosen = self._read(self.data_dir / 'band.json').get('active')
+        if isinstance(chosen, str) and chosen in PROFILES:
+            self._use(PROFILES[chosen])
+        self._load()
+
+    def _load(self):
+        saved = self._read(self.path)
         if saved.get('recovery') in RESTING_FLOWS:
             self.recovery = saved['recovery']
-        if isinstance(saved.get('baud'), int) and 1200 <= saved['baud'] <= 115200:
+        # 已连接时沿用当前波特率，切换乐队不重开串口。
+        if (self.flow == 'disconnected' and isinstance(saved.get('baud'), int)
+                and 1200 <= saved['baud'] <= 115200):
             self.baud = saved['baud']
         durations = saved.get('durations')
         if isinstance(durations, dict):
@@ -134,12 +150,16 @@ class BandService:
             }
 
     def _save(self):
-        body = {'recovery': self.recovery, 'baud': self.baud, 'durations': self.durations}
-        temporary = self.path.with_suffix('.tmp')
+        self._write(self.path, {'recovery': self.recovery, 'baud': self.baud,
+                                'durations': self.durations})
+
+    @staticmethod
+    def _write(path: Path, body: dict):
+        temporary = path.with_suffix('.tmp')
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             temporary.write_text(json.dumps(body), encoding='utf-8')
-            os.replace(temporary, self.path)
+            os.replace(temporary, path)
         except OSError as exc:
             logger.warning('Band state could not be saved (%s)', type(exc).__name__)
 
@@ -181,6 +201,9 @@ class BandService:
     def _can(self, action: str) -> bool:
         if action == 'stop' and self.next_at:
             return True
+        # 上一支乐队可能还在演奏或等着自动播放时，不能切走。
+        if action == 'switch' and (self.next_at or self.recovery == 'stop_failed'):
+            return False
         return not self.linking and self.flow in ALLOWED[action]
 
     def _require(self, action: str):
@@ -203,13 +226,15 @@ class BandService:
         return (self.durations.get(song_id) or self.songs[song_id].duration
                 or DEFAULT_SONG_SECONDS)
 
-    def catalog(self) -> dict:
+    def catalog(self, band: str | None = None) -> dict:
+        profile = self._profile(band) if band else self.profile
         return {
-            'name': self.profile.name, 'prepare_note': self.profile.prepare_note,
+            'id': profile.id, 'name': profile.name, 'prepare_note': profile.prepare_note,
+            'bands': [{'id': item.id, 'name': item.name} for item in PROFILES.values()],
             'songs': [
                 {'id': song.id, 'name': song.name, 'bpm': song.bpm, 'delay': song.delay,
                  'drum_only': song.drum_only, 'duration': song.duration or DEFAULT_SONG_SECONDS}
-                for song in self.profile.songs
+                for song in profile.songs
             ],
         }
 
@@ -217,7 +242,7 @@ class BandService:
         with self._lock:
             now = self._now()
             return {
-                'enabled': self.enabled, 'flow': self.flow, 'recovery': self.recovery,
+                'band': self.profile.id, 'enabled': self.enabled, 'flow': self.flow, 'recovery': self.recovery,
                 'connected': self.flow != 'disconnected', 'linking': self.linking,
                 'port': self.link.port if self.flow != 'disconnected' else '', 'baud': self.baud,
                 'song_id': self.song_id, 'error': self.error,
@@ -227,6 +252,38 @@ class BandService:
                 'can': [action for action in ALLOWED if self._can(action)],
                 'log': [row for row in self.log if row['id'] > after],
             }
+
+    # -------------------------------------------------------- 切换乐队 ----
+    @staticmethod
+    def _profile(band: str | None) -> BandProfile:
+        if band not in PROFILES:
+            raise BandError('没有这支乐队', 404)
+        return PROFILES[band]
+
+    def require_band(self, band: str | None):
+        if band != self.profile.id:
+            raise BandError(f'系统当前控制的是{self.profile.name}，这个操作没有执行，请确认页面后重试')
+
+    def switch(self, band: str | None):
+        """只换控制对象，不向任何设备发指令，也不断开 USB；两队各自记住自己的流程状态。"""
+        with self._lock:
+            profile = self._profile(band)
+            if profile is self.profile:
+                return
+            if self.next_at:
+                raise BandError('正在等待播放下一首，请先取消再切换乐队')
+            if self.flow == 'disconnected' and self.recovery == 'stop_failed':
+                raise BandError(f'{self.profile.name}上次演奏没有停止，请重新连接并停止后再切换')
+            self._require('switch')
+            self._new_run()
+            self._save()
+            self.error = ''
+            self._use(profile)
+            self._load()
+            if self.flow != 'disconnected':
+                self.flow = self.recovery
+            self._write(self.data_dir / 'band.json', {'active': profile.id})
+            self._write_log(f'已切换到{profile.name}（未发送设备指令），流程状态：{FLOW_LABELS[self.recovery]}')
 
     # ------------------------------------------------------------ 发送 ----
     def _send(self, run: Run, address: str, command: str):

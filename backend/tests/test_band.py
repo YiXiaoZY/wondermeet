@@ -192,6 +192,43 @@ def test_send_error_while_playing_waits_for_manual_stop(band):
     assert band.flow == 'ready'
 
 
+def test_switching_keeps_each_band_state(band, tmp_path):
+    band.set_duration('001', 60)
+    band.enqueue('003', first=True)
+    band.switch('unitree')
+    assert band.link.packets == [] and not band.link.closed
+    assert band.flow == 'idle' and not band.queue and band.status()['durations'] == {}
+    assert len(band.songs) == len(UNITREE.songs)
+    band.prepare()
+    assert [address for _, address, _ in band.link.packets] == ['0004', '0002']
+
+    restarted = VirtualBand(AGIBOT, tmp_path)
+    restarted.initialize()
+    assert restarted.profile is UNITREE and restarted.recovery == 'ready'
+    band.switch('agibot')
+    assert band.flow == 'ready' and band.durations == {'001': 60}
+
+
+def test_cannot_switch_while_a_song_may_be_playing(band):
+    refused = []
+
+    def attempt():
+        with pytest.raises(BandError):
+            band.switch('unitree')
+        refused.append(band.flow)
+
+    band.set_duration('001', 60)
+    band.enqueue('003', first=True)
+    band.events = [(5.0, attempt), (65.0, attempt), (66.0, band.cancel_next)]
+    band.play('001')
+    assert refused == ['playing', 'ready']  # 第二次是在等待自动播放下一首
+    band.link.fail = LinkLost('USB 无线模块意外断开')
+    band.play('001')
+    assert band.flow == 'disconnected' and 'switch' not in band.status()['can']
+    attempt()
+    assert band.profile is AGIBOT
+
+
 @pytest.fixture
 def client(tmp_path):
     link = FakeLink()
@@ -203,7 +240,7 @@ def client(tmp_path):
 
 def test_api_flow_uses_real_threads(client):
     def command(**body):
-        return client.post('/api/v1/band/commands', json=body)
+        return client.post('/api/v1/band/commands', json={'band': 'agibot', **body})
 
     catalog = client.get('/api/v1/band/catalog').json()
     assert [song['id'] for song in catalog['songs']] == [song.id for song in AGIBOT.songs]
@@ -224,9 +261,26 @@ def test_api_flow_uses_real_threads(client):
     assert client.link.closed and client.get('/api/v1/band').json()['recovery'] == 'stop_failed'
 
 
+def test_stale_page_cannot_control_the_other_band(client):
+    def command(**body):
+        return client.post('/api/v1/band/commands', json=body)
+
+    assert command(action='switch', band='nobody').status_code == 404
+    command(action='connect', band='agibot')
+    assert command(action='switch', band='unitree').json()['band'] == 'unitree'
+    catalog = client.get('/api/v1/band/catalog?band=unitree').json()
+    assert catalog['id'] == 'unitree' and [row['id'] for row in catalog['bands']] == ['unitree', 'agibot']
+    assert command(action='restore', flow='ready', band='agibot').status_code == 409
+    assert command(action='restore', flow='ready').status_code == 409
+    command(action='restore', flow='ready', band='unitree')
+    command(action='play', song_id='003', band='unitree')
+    assert command(action='switch', band='agibot').status_code == 409
+    assert command(action='stop', band='agibot').json()['flow'] == 'stopping'
+
+
 def test_connect_failure_is_reported(client):
     client.link.fail = LinkError('没有找到 USB 无线模块')
-    body = client.post('/api/v1/band/commands', json={'action': 'connect'}).json()
+    body = client.post('/api/v1/band/commands', json={'action': 'connect', 'band': 'agibot'}).json()
     assert body['flow'] == 'disconnected' and not body['linking']
     assert body['error'] == '没有找到 USB 无线模块'
 
@@ -234,5 +288,5 @@ def test_connect_failure_is_reported(client):
 def test_control_switch_disables_the_band(tmp_path):
     settings = Settings(data_dir=tmp_path, frontend_dir=tmp_path, poll=False, control_enabled=False)
     with TestClient(create_app(settings, band_link=FakeLink())) as client:
-        response = client.post('/api/v1/band/commands', json={'action': 'connect'})
+        response = client.post('/api/v1/band/commands', json={'action': 'connect', 'band': 'agibot'})
         assert response.status_code == 409

@@ -41,5 +41,6 @@ AGIBOT = BandProfile(
     broadcast_stop=False, steady_entry=True, seat_song='000',
     prepare_note='继续后架子鼓先执行 000 标准坐姿，再让吉他机器人和钢琴准备。',
 )
-# 系统只控制这一支乐队，没有切换入口；给宇树乐队的电脑部署时改成 UNITREE。
-ACTIVE_BAND = AGIBOT
+# 页面上可以切换的乐队；首次启动时控制 DEFAULT_BAND，之后记住上次的选择。
+PROFILES = {profile.id: profile for profile in (UNITREE, AGIBOT)}
+DEFAULT_BAND = AGIBOT

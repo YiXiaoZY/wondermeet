@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .band.link import SerialLink
-from .band.profiles import ACTIVE_BAND
+from .band.profiles import DEFAULT_BAND
 from .band.routes import band_router
 from .band.service import BandService
 from .brands.routes import router as brand_router
@@ -64,7 +64,7 @@ def create_app(
     schedules = ScheduleService(robots, control, settings, view)
     frames = FrameStore()
     band = BandService(
-        ACTIVE_BAND, band_link or SerialLink(settings.band_port), settings.data_dir,
+        DEFAULT_BAND, band_link or SerialLink(settings.band_port), settings.data_dir,
         enabled=settings.control_enabled,
     )
     g1_control = G1ControlService(

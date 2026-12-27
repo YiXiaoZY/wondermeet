@@ -6,19 +6,20 @@ import {api} from '../api'
 
 export type RestingFlow='idle'|'prepare_failed'|'ready'|'stop_failed'|'finish_failed'|'finished'
 export type BandFlow=RestingFlow|'disconnected'|'preparing'|'playing'|'stopping'|'finishing'
-type BandAction='connect'|'disconnect'|'prepare'|'select'|'play'|'stop'|'finish'|'restore'
+type BandAction='connect'|'disconnect'|'prepare'|'select'|'play'|'stop'|'finish'|'restore'|'switch'
 type BandCommand=BandAction|'skip'|'set_duration'|'song_ended'|'queue_next'|'queue_last'|'unqueue'|'clear_queue'|'cancel_next'
 export type BandSong={id:string;name:string;bpm:string;delay:number;drum_only:boolean;duration:number}
 type BandLog={id:number;time:string;text:string;bad:boolean}
-type BandStatus={enabled:boolean;flow:BandFlow;recovery:RestingFlow;connected:boolean;linking:boolean;port:string;baud:number;song_id:string;error:string;elapsed:number;next_in:number|null;queue:{key:number;song_id:string}[];durations:Record<string,number>;can:BandAction[];log:BandLog[]}
+type BandCatalog={id:string;name:string;prepare_note:string;bands:{id:string;name:string}[];songs:BandSong[]}
+type BandStatus={band:string;enabled:boolean;flow:BandFlow;recovery:RestingFlow;connected:boolean;linking:boolean;port:string;baud:number;song_id:string;error:string;elapsed:number;next_in:number|null;queue:{key:number;song_id:string}[];durations:Record<string,number>;can:BandAction[];log:BandLog[]}
 
 export const RESTING_FLOWS:readonly RestingFlow[]=['idle','prepare_failed','ready','stop_failed','finish_failed','finished']
 export const FLOW_LABELS:Record<BandFlow,string>={disconnected:'未连接',idle:'未准备',preparing:'准备中',prepare_failed:'准备失败，请重试',ready:'准备就绪',playing:'演奏中',stopping:'停止中',stop_failed:'需要停止',finishing:'结束处理中',finish_failed:'结束失败，请重试',finished:'已结束'}
 const LOG_LIMIT=300
 const POLL_MS=1000
 
-export const catalog=reactive({name:'乐队',prepare_note:'',songs:[] as BandSong[]})
-export const band=reactive<Omit<BandStatus,'log'|'elapsed'|'next_in'>&{startedAt:number;nextAt:number}>({
+export const catalog=reactive<BandCatalog>({id:'',name:'乐队',prepare_note:'',bands:[],songs:[]})
+export const band=reactive<Omit<BandStatus,'band'|'log'|'elapsed'|'next_in'>&{startedAt:number;nextAt:number}>({
   enabled:true,flow:'disconnected',recovery:'idle',connected:false,linking:false,port:'',baud:9600,song_id:'',error:'',queue:[],durations:{},can:[],
   startedAt:0, // 按本机时钟换算的本首开始时间，仅在「演奏中」有效
   nextAt:0, // 自动播放下一首的时刻，0 表示没有在等待
@@ -39,10 +40,13 @@ let appliedSeq=0
 const path=(rest='')=>`/band${rest}?after=${bandLog.value.at(-1)?.id??0}`
 // 网络往返会让换算出的时刻轻微抖动，差距很小时沿用旧值，进度条才平滑。
 const steady=(previous:number,next:number)=>Math.abs(previous-next)<400?previous:next
-function apply(seq:number,status:BandStatus){
+// 乐队可能被别的设备切换，曲目表要和状态一起换，否则编号会对到另一支乐队的歌。
+async function apply(seq:number,status:BandStatus){
+  const next=status.band===catalog.id?null:await api<BandCatalog>(`/band/catalog?band=${status.band}`,{signal:AbortSignal.timeout(5000)})
   if(seq<appliedSeq)return // 较早发出的请求后返回，丢弃
+  if(next)Object.assign(catalog,next)
   appliedSeq=seq
-  const {log,elapsed,next_in,...rest}=status,now=Date.now()
+  const {band:_,log,elapsed,next_in,...rest}=status,now=Date.now()
   Object.assign(band,rest)
   band.startedAt=rest.flow==='playing'?steady(band.startedAt,now-elapsed*1000):0
   band.nextAt=next_in===null?0:steady(band.nextAt,now+next_in*1000)
@@ -59,8 +63,7 @@ export async function refreshBand(){
   refreshing=true
   const seq=++requestSeq
   try{
-    if(!catalog.songs.length)Object.assign(catalog,await api<typeof catalog>('/band/catalog'))
-    apply(seq,await api<BandStatus>(path(),{signal:AbortSignal.timeout(5000)}))
+    await apply(seq,await api<BandStatus>(path(),{signal:AbortSignal.timeout(5000)}))
   }catch{bandOffline.value='暂时连不上系统电脑，正在重试。已经开始的演出不受影响，页面上的状态可能不是最新的。'}
   finally{refreshing=false}
 }
@@ -71,7 +74,7 @@ export async function sendBand(action:BandCommand,extra:Record<string,unknown>={
   bandSending.value=true
   const seq=++requestSeq
   try{
-    apply(seq,await api<BandStatus>(path('/commands'),{method:'POST',body:JSON.stringify({action,...extra})}))
+    await apply(seq,await api<BandStatus>(path('/commands'),{method:'POST',body:JSON.stringify({action,band:catalog.id,...extra})}))
     return ''
   }catch(error){
     void refreshBand()

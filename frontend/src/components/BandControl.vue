@@ -69,6 +69,10 @@ watch(()=>band.baud,value=>{baudDraft.value=value})
 
 function askPrepare(){confirm.value={title:'确认准备',message:'请确认机器人周围无人，且吉他机器人双臂已被安全扶稳。'+catalog.prepare_note,action:'开始准备',run:()=>void runBand('prepare')}}
 function askFinish(){if(band.nextAt)void runBand('cancel_next');confirm.value={title:'确认结束',message:'将停止'+catalog.name+'的全部设备，并让机器人回收归位。确认结束本次演出？',action:'确认结束',danger:true,run:()=>void runBand('finish')}}
+function askSwitch(id:string,name:string){
+  if(id===catalog.id)return
+  confirm.value={title:'切换到'+name,message:`之后的操作都会发给${name}，所有打开本页的设备一起切换。${catalog.name}不会收到任何指令，保持现在的状态。${band.queue.length?'播放列表会清空。':''}`,action:'确认切换',run:()=>void runBand('switch',{band:id})}
+}
 function onRestore(event:Event){
   const select=event.target as HTMLSelectElement,next=select.value as RestingFlow
   select.value=band.flow
@@ -80,6 +84,8 @@ function accept(){const job=confirm.value;confirm.value=null;job?.run()}
 function scrollLog(){void nextTick(()=>{if(logBox.value)logBox.value.scrollTop=logBox.value.scrollHeight})}
 watch(()=>bandLog.value.at(-1)?.id,scrollLog)
 onMounted(scrollLog)
+// 别的设备切换了乐队：正在确认的操作和歌曲菜单都是针对原来那支乐队的，直接关掉。
+watch(()=>catalog.id,()=>{confirm.value=null;closeMenu()})
 let unwatch=()=>{}
 onMounted(()=>{unwatch=watchBand()})
 onUnmounted(()=>unwatch())
@@ -89,6 +95,7 @@ onUnmounted(()=>unwatch())
   <div class="page-heading">
     <div><h1>乐队控制</h1></div>
     <div class="heading-actions">
+      <div v-if="catalog.bands.length>1" class="band-switch" role="group" aria-label="控制的乐队"><button v-for="item in catalog.bands" :key="item.id" :aria-pressed="item.id===catalog.id" :disabled="item.id!==catalog.id&&!canBand('switch')" :title="item.id===catalog.id||canBand('switch')?'':'请先停止演奏再切换乐队'" @click="askSwitch(item.id,item.name)">{{item.name}}</button></div>
       <button v-if="!band.connected" class="button primary" :disabled="!canBand('connect')" @click="runBand('connect',{baud:baudDraft})"><LoaderCircle v-if="band.linking" class="spinning" :size="18"/><Plug v-else :size="18"/>{{band.linking?'正在连接':'连接设备'}}</button>
       <button v-else class="button secondary" :disabled="!canBand('disconnect')" :title="canBand('disconnect')?'':'请先结束演出再断开'" @click="runBand('disconnect')"><Unplug :size="18"/>断开连接</button>
     </div>
@@ -184,6 +191,10 @@ onUnmounted(()=>unwatch())
 
 <style scoped>
 .band-notice{margin-bottom:18px}
+.band-switch{display:flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:11px;background:#fff}
+.band-switch button{min-height:36px;padding:0 14px;border-radius:8px;font-size:13px;color:#607781;white-space:nowrap}
+.band-switch button[aria-pressed=true]{background:#e8f8f2;color:#12856f;font-weight:600}
+.band-switch button:disabled{opacity:.45;cursor:not-allowed}
 .form-info p{font-size:12px;line-height:1.7}
 .band-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
 .band-column{display:grid;gap:18px;min-width:0}
@@ -248,5 +259,5 @@ onUnmounted(()=>unwatch())
 .confirm-copy{margin-bottom:22px;font-size:13px;line-height:1.9;color:#607781}
 @media(max-width:1000px){.song-list{grid-template-columns:1fr}}
 @media(max-width:800px){.band-layout{grid-template-columns:minmax(0,1fr)}.band-column{display:contents}.band-card{order:3}.flow-card,.queue-card{order:1}.song-card{order:2}.song-list{grid-template-columns:1fr 1fr;max-height:340px}}
-@media(max-width:540px){.band-layout{gap:14px}.band-card{padding:16px 14px}.song-list{grid-template-columns:1fr}.time-row input,.link-form input,.link-form select,.search-box input{font-size:16px}}
+@media(max-width:540px){.page-heading,.heading-actions{flex-wrap:wrap}.heading-actions{gap:10px}.band-layout{gap:14px}.band-card{padding:16px 14px}.song-list{grid-template-columns:1fr}.time-row input,.link-form input,.link-form select,.search-box input{font-size:16px}}
 </style>
