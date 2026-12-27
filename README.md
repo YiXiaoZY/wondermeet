@@ -164,6 +164,23 @@ Video recorder (Hikvision NVR, read-only):
 - API: `GET /api/v1/cameras/nvr`, `GET /api/v1/cameras/{id}/snapshot` (`image/jpeg`; 503 if the recorder is not configured, 404 if the IP is not on the recorder).
 - Scripts for troubleshooting the recorder: `scripts\probe_hik_nvr.py --scan` (find devices, no password needed), `--ip 192.168.1.118` (read-only probe).
 
+### Band control (乐队控制, USB wireless module)
+
+"Band control" (乐队控制) in the bottom navigation runs Unitree and AgiBot (Lingxi) band performances: connect → prepare → choose and play a song → stop → finish. The USB wireless module (CH340 / WSN-31, 9600 8N1 by default) is plugged into **the computer running WonderMeet**, and the backend sends commands directly to the band devices without going through MQTT.
+
+- Phones, tablets and other computers on the same LAN can do everything from `http://<system computer IP>:8000`, with no HTTPS and no browser restriction. All devices that open the page see the same state. Anyone who can open the site can control the band, so use it only on a trusted LAN.
+- The performance runs in the backend: locking the phone, losing the network or closing the page does not affect playing, automatic stop or the playlist. The system computer must not shut down or sleep.
+- When you tap "Connect device" (连接设备), the backend finds the CH340 serial port automatically. If several CH340 devices are plugged in, set the port in `.env` with `WONDERMEET_BAND_PORT=COM3`. If the port is reported as in use, close the old control page or serial tool that is using it on the system computer.
+- Use the switch at the top right of the page to choose the Unitree or AgiBot band. Every open page switches together, and the choice survives a backend restart (the first start uses AgiBot, see `DEFAULT_BAND` in `profiles.py`). Switching sends no device commands and keeps the USB connection, but clears the playlist; each band keeps its own flow state and song durations. You cannot switch while a song is playing, while the next song is counting down, or when the last performance was not stopped.
+- Both bands use address `0003` for the guitar device. If both are powered on the same channel, guitar commands for one band also reach the other, and the Unitree broadcast stop also stops AgiBot devices.
+- The two bands stop differently: Unitree broadcasts `FFFF`, which reaches every device on the same channel; AgiBot does not broadcast and stops its 5 addresses one by one, which takes about 3 seconds.
+- The wireless module only sends and never receives, so the page status only means that a command has been sent. Playing stops automatically when the song duration is reached, or at any time with "Stop playing" (停止演奏).
+- Playlist: tap the plus sign to the right of a song (or right-click the song on a computer) and choose "Play next" (下一首播放) or "Add to end of list" (加到列表末尾). Stop is sent 1 second after the current song ends, and the next song starts 5 seconds later. After a manual stop, the next song does not start, and the list is kept.
+- Devices do not report playback progress, so the end of a song is judged by its duration, 5 minutes for every song by default (`DEFAULT_SONG_SECONDS`). You can enter the duration of a song on the page, or tap "Just finished, record duration" (刚放完，记录时长) right after it ends. It is saved in `band-<乐队>.json` (one file per band) in the backend data directory and shared by all devices.
+- If the module is unplugged or the backend restarts, tap "Connect device" again. The page recovers from the last state (if it disconnected while playing, you must stop first); the playlist is not kept.
+- API: `GET /api/v1/band` (status and log), `GET /api/v1/band/catalog` (songs), `POST /api/v1/band/commands`. With `WONDERMEET_CONTROL_ENABLED=0`, band control cannot connect either.
+- Song numbers, BPM, entry times and singer actions are in `backend/app/band/songs.py`, the device addresses of both bands in `profiles.py`, and the send interval in `service.py`. Restart the backend after changing them.
+
 ### Robot video (camera push)
 
 The "front view" (前视画面) in the takeover console does not use venue cameras. A separate frame-pushing bridge on the robot sends JPEG frames to the platform. The platform keeps only the latest frame of each device in memory, so opening several browsers still uses only one stream of bandwidth from the robot. For protocol details, see `docs/robot-camera-channel.md`.
