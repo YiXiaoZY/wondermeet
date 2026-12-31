@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -23,6 +24,16 @@ def _bounded_int(value, default: int, low: int, high: int) -> int:
     return max(low, min(high, number))
 
 
+def _bounded_float(value, default: float, low: float, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = default
+    if not math.isfinite(number):
+        number = default
+    return max(low, min(high, number))
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path = ROOT / 'backend' / 'data'
@@ -36,6 +47,12 @@ class Settings:
     bridge_env: Mapping[str, str] = field(default_factory=dict, repr=False)
     control_enabled: bool = True
     control_lease_seconds: int = 15
+    # Band USB radio (CH340) serial port on this machine; empty = detect automatically.
+    band_port: str = ''
+    # Group commands are executed by every robot at the same wall-clock instant,
+    # leaving enough lead time for WiFi/MQTT delivery jitter. Single-robot
+    # commands stay immediate.
+    group_execute_lead_seconds: float = 0.8
     # Venue cameras via go2rtc. go2rtc_bin=None disables the gateway (tests default).
     go2rtc_bin: Path | None = None
     go2rtc_api: str = '127.0.0.1:1984'
@@ -74,6 +91,10 @@ class Settings:
             control_enabled=_truthy(os.environ.get('WONDERMEET_CONTROL_ENABLED', '1')),
             control_lease_seconds=_bounded_int(
                 os.environ.get('WONDERMEET_CONTROL_LEASE_SECONDS'), 15, 5, 120
+            ),
+            band_port=os.environ.get('WONDERMEET_BAND_PORT', '').strip(),
+            group_execute_lead_seconds=_bounded_float(
+                os.environ.get('WONDERMEET_GROUP_EXECUTE_LEAD_SECONDS'), 0.8, 0.05, 3.0
             ),
             go2rtc_bin=(
                 None if os.environ.get('WONDERMEET_GO2RTC_BIN', '').strip() == '0'

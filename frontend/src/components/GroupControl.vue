@@ -436,7 +436,8 @@ onUnmounted(()=>{
                   <kbd>{{direction==='turn_left'?'Q':'E'}}</kbd>
                 </button>
               </div>
-              <p class="group-hint"><RotateCcw :size="14"/>按住按钮或 Q/E 立即下发，松开发送停止；不需要二次确认。</p>
+              <p v-if="status?.scheduled" class="group-hint"><RotateCcw :size="14"/>按住按钮或 Q/E 下发，松开发送停止；群控指令带统一执行时间，到点同时执行；不需要二次确认。</p>
+              <p v-else class="group-hint"><RotateCcw :size="14"/>按住按钮或 Q/E 立即下发，松开发送停止；不需要二次确认。</p>
             </section>
 
             <section class="group-card">

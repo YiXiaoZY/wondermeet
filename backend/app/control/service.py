@@ -35,7 +35,8 @@ from ..config import Settings
 from ..robots.store import RobotNotFound, RobotStore
 from ..telemetry.credentials import BridgeCredentials
 from .capabilities import (
-    GROUP_TURN_DIRECTIONS, brand_capabilities, capabilities_for, group_supported,
+    GROUP_TURN_DIRECTIONS, brand_capabilities, capabilities_for, group_scheduled_supported,
+    group_supported,
 )
 from .models import CommandRequest, GroupCommandRequest
 
@@ -285,6 +286,7 @@ class ControlService:
             'state_labels': dict(capabilities['state_labels']) if supported else {},
             'actions': [dict(item) for item in capabilities['actions']] if supported else [],
             'moves': list(GROUP_TURN_DIRECTIONS) if supported else [],
+            'scheduled': group_scheduled_supported(brand),
             'models': list(models.values()),
         }
 
@@ -357,26 +359,41 @@ class ControlService:
 
         group_id = secrets.token_urlsafe(12)
         command_session = f'group-{group_id}'
+        # One shared execution instant for the whole batch. The lead time absorbs
+        # WiFi/MQTT arrival jitter; K1 control bridges queue the command until
+        # then. Other group brands keep the original receive-and-execute contract.
+        if group_scheduled_supported(brand):
+            lead = max(0.05, min(3.0, float(self.settings.group_execute_lead_seconds)))
+            execute_at = self.clock() + lead
+            execute_iso = self._iso(execute_at)
+        else:
+            execute_at = None
+            execute_iso = None
         accepted: list[dict] = []
         rejected: list[dict] = []
         for sequence, robot in enumerate(robots, start=1):
             try:
                 if command.type == 'state':
                     self._publish(
-                        robot, command_session, sequence, 'state', state=command.state
+                        robot, command_session, sequence, 'state', state=command.state,
+                        execute_at=execute_at,
                     )
                 elif command.type == 'action':
                     self._publish(
                         robot, command_session, sequence, 'action',
                         action_id=command.action_id,
+                        execute_at=execute_at,
                     )
                 elif command.type == 'move':
                     self._publish(
                         robot, command_session, sequence, 'move',
                         direction=command.direction,
+                        execute_at=execute_at,
                     )
                 else:
-                    self._publish(robot, command_session, sequence, 'stop')
+                    self._publish(
+                        robot, command_session, sequence, 'stop', execute_at=execute_at
+                    )
             except ControlError as exc:
                 rejected.append({
                     'robot_id': robot['id'],
@@ -387,13 +404,14 @@ class ControlService:
                 accepted.append({'robot_id': robot['id'], 'sequence': sequence})
 
         logger.info(
-            'Group %s %s by %s: %s accepted, %s rejected',
+            'Group %s %s by %s: %s accepted, %s rejected, execute_at=%s',
             group_id, command.type, (data.operator or 'anonymous'),
-            len(accepted), len(rejected),
+            len(accepted), len(rejected), execute_iso,
         )
         return {
             'group_id': group_id,
             'command': command.model_dump(),
+            'execute_at': execute_iso,
             'accepted': accepted,
             'rejected': rejected,
         }
@@ -509,13 +527,19 @@ class ControlService:
 
     def _publish(self, robot, session_id: str, sequence: int, action: str,
                  direction: str | None = None, state: str | None = None,
-                 action_id: str | None = None, pitch: float | None = None) -> dict:
+                 action_id: str | None = None, pitch: float | None = None,
+                 execute_at: float | None = None) -> dict:
         if self.publisher is None:
             raise ControlError(503, '控制通道未就绪')
         token = self.credentials.token_for(robot['brand'], robot['model'])
         issued = datetime.fromtimestamp(self.clock(), timezone.utc)
         ttl = {'move': 0.8, 'state': 30.0, 'stop': 5.0, 'action': 10.0, 'head': 5.0}[action]
-        expires = issued + timedelta(seconds=ttl)
+        if execute_at is not None:
+            # Scheduled commands are valid from their shared execution instant;
+            # otherwise a short move TTL would expire before the queue reaches it.
+            expires = datetime.fromtimestamp(execute_at, timezone.utc) + timedelta(seconds=ttl)
+        else:
+            expires = issued + timedelta(seconds=ttl)
         command = {
             'session_id': session_id,
             'sequence': sequence,
@@ -523,6 +547,8 @@ class ControlService:
             'issued_at': issued.isoformat(),
             'expires_at': expires.isoformat(),
         }
+        if execute_at is not None:
+            command['execute_at'] = datetime.fromtimestamp(execute_at, timezone.utc).isoformat()
         if action == 'move':
             command['direction'] = direction
             command['speed'] = 'default'

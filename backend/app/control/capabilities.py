@@ -141,11 +141,22 @@ _CONTROL_ADAPTERS = {
 # 控制能力”就自动把群控入口放出来——群控一次作用于多台机器人。
 GROUP_BRANDS = ('hightorque', 'booster')
 
+# Brands whose K1 control bridges implement command.execute_at scheduling.
+# Hightorque's robot-side bridge is not part of this repository and only
+# implements the original receive-and-execute contract, so group commands for
+# it must not change their wire format or TTL anchor.
+GROUP_SCHEDULED_BRANDS = ('booster',)
+
 
 def group_supported(brand) -> bool:
     """Whether the group console may drive this brand."""
     brand = canonical_brand(brand)
     return brand in GROUP_BRANDS and brand in _CONTROL_ADAPTERS
+
+
+def group_scheduled_supported(brand) -> bool:
+    """Whether this brand's group commands carry a shared execute_at."""
+    return canonical_brand(brand) in GROUP_SCHEDULED_BRANDS
 
 
 def brand_capabilities(brand):

@@ -268,6 +268,7 @@ Content-Type: application/json
 - 左转/右转：`POST /api/v1/control/group/commands`，`command` 为 `{"type":"move","direction":"turn_left"|"turn_right"}`；前端按住约每 300 ms 发一次，TTL 0.8 s。
 - 松开/离开：`command` 为 `{"type":"stop"}`，TTL 5 s。
 - 群控的 `session_id` 以 `group-` 开头，每台机器人 `sequence` 从 1 开始；HTTP 结果只表示平台已发布，不代表机器人已执行。
+- Booster K1 的每次群控请求会为这一批所有机器人写入**同一个** `command.execute_at`（UTC ISO 8601，平台时间 + `group_execute_lead_seconds`，默认 0.8 s，可用环境变量 `WONDERMEET_GROUP_EXECUTE_LEAD_SECONDS` 在 0.05–3.0 s 内调整），`expires_at` 以 `execute_at` 为起点加 TTL；`POST /control/group/commands` 的响应顶层也返回 `execute_at`。K1 控制桥到点才执行。高擎群控桥不在本仓库且未实现定时执行，平台对它的群控报文、TTL 和立即执行行为保持不变。
 - 群控转向不需要二次确认；状态和一次性动作仍由前端二次确认。
 - 群控左转/右转的机器人侧施工方案、接口回填表和验收用例见 [2026-12-04 群控转向方案](2026-12-04.md)。
 
@@ -423,6 +424,7 @@ if not hmac.compare_digest(expected, signature):
 | `command.action` | string | `move` / `state` / `stop` / `action` |
 | `command.issued_at` | string | 平台签发时间，UTC，ISO 8601 |
 | `command.expires_at` | string | 平台计算的过期时间，UTC |
+| `command.execute_at` | string? | 可选，平台下发的统一执行时间，UTC，ISO 8601；目前仅 Booster K1 群控必带，单机和其他品牌群控不带；缺省表示收到立即执行 |
 | `command.direction` | string? | 仅 `move`：六个方向之一 |
 | `command.state` | string? | 仅 `state`：四个状态之一 |
 | `command.action_id` | string? | 仅 `action`：能力白名单里的动作 ID，当前为 `dance-1` |
@@ -524,6 +526,14 @@ if not hmac.compare_digest(expected, signature):
 3. **时钟**：机器人应开启 NTP。若无法保证时钟同步，使用「本地收到时间 + TTL」和 `expires_at` 中**更早**的那个作为过期时间。
 4. **断网/进程退出**：MQTT 断连、节点退出、程序异常时，必须在退出路径和看门狗里停车；重启后保持静止，不恢复上一条指令。
 5. **状态指令先停车**：收到 `state` 时先输出零速度，再执行站立/解锁/锁定/蹲下。平台前端在状态指令前通常会先发一条 `stop`，但机器人侧不能依赖它一定到达，仍应自己先停车。
+
+群控定时执行（`command.execute_at`，可选）：
+
+- 平台对 Booster K1 的每次群控请求只计算一个 `execute_at`，写入该批所有机器人的指令；`expires_at = execute_at + TTL`，因此 TTL 从预定执行时刻起算。单机控制和其他品牌群控不带该字段，仍是收到即执行。群控状态接口的 `scheduled` 表示该品牌是否启用统一执行时间。
+- 支持该字段的机器人桥（目前为 Booster K1）收到后先做验签、格式、过期/租约/提前量等静态校验并排队，不提前占用会话或推进序号；到 `execute_at` 时再校验会话、序号与 TTL，然后执行。提前到达不会提前动作，晚到但未过期则立即执行，并在日志记录 `scheduled=1 execute_at=... late_ms=...`。
+- 到点时已过期的非 `stop` 指令拒绝（`expired`）；`stop` 仍不受 TTL 限制，且旧会话的 `stop` 仍可执行。已执行更新的指令后，更早排队的定时指令失效（`stale_schedule`）；不带 `execute_at` 的立即指令会清空尚未执行的定时队列。
+- `execute_at` 是各机器人**本机时钟**的绝对时刻，必须开启 NTP 对时。若某台机器人的 WiFi 送达延迟超过提前量，它仍会迟到；默认 0.8 s 针对实测最大约 0.5 s 的送达抖动。
+- 旧版 K1 控制桥忽略未知字段，会按收到即执行；升级控制桥后才会生效。两端升级顺序不限，单边升级不破坏现有控制。
 
 ### 3.6 会话、序号与重复消息
 

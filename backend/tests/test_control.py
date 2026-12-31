@@ -649,6 +649,7 @@ def test_group_status_groups_same_model_robots(client):
     assert body['brand'] == 'hightorque'
     assert body['states'] == ['stand', 'unlock', 'lock', 'crouch']
     assert body['state_labels'] == {}
+    assert body['scheduled'] is False
     assert body['actions'] == [
         {'id': 'dance-1', 'label': '跳舞1', 'mode': None, 'group': None, 'duration': 12.0}
     ]
@@ -679,6 +680,7 @@ def test_group_state_command_is_published_to_every_robot(client, publisher):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body['command'] == {'type': 'state', 'state': 'stand'}
+    assert body['execute_at'] is None
     assert body['rejected'] == []
     assert {item['robot_id'] for item in body['accepted']} == {first['id'], second['id']}
     assert len(publisher.messages) == before + 2
@@ -687,6 +689,7 @@ def test_group_state_command_is_published_to_every_robot(client, publisher):
     assert {message['device_number'] for message in messages} == {'HQ-001', 'HQ-002'}
     for message in messages:
         command = message['command']
+        assert 'execute_at' not in command
         assert command['action'] == 'state'
         assert command['state'] == 'stand'
         assert command['session_id'].startswith('group-')
@@ -709,6 +712,7 @@ def test_group_action_command_uses_whitelist_and_ttl(client, publisher):
     command = decode(publisher.messages[-1][1])['command']
     assert command['action'] == 'action'
     assert command['action_id'] == 'dance-1'
+    assert 'execute_at' not in command
     issued = datetime.fromisoformat(command['issued_at'])
     expires = datetime.fromisoformat(command['expires_at'])
     assert 9 <= (expires - issued).total_seconds() <= 11
@@ -749,6 +753,7 @@ def test_group_turn_and_stop_are_published_without_confirmation(client, publishe
     assert {message['device_number'] for message in messages} == {'HQ-001', 'HQ-002'}
     for message in messages:
         command = message['command']
+        assert 'execute_at' not in command
         assert command['action'] == 'move'
         assert command['direction'] == 'turn_left'
         assert command['session_id'].startswith('group-')
@@ -767,6 +772,7 @@ def test_group_turn_and_stop_are_published_without_confirmation(client, publishe
     assert len(publisher.messages) == before_stop + 2
     for _, envelope in publisher.messages[before_stop:]:
         command = decode(envelope)['command']
+        assert 'execute_at' not in command
         assert command['action'] == 'stop'
         issued = datetime.fromisoformat(command['issued_at'])
         expires = datetime.fromisoformat(command['expires_at'])
@@ -922,6 +928,7 @@ def test_group_status_supports_booster_k1(client):
     body = status.json()
     assert body['enabled'] is True
     assert body['brand'] == 'booster'
+    assert body['scheduled'] is True
     assert body['states'] == ['lock', 'stand', 'unlock', 'soccer', 'lion']
     assert body['state_labels'] == {
         'lock': '阻尼模式',
@@ -965,20 +972,25 @@ def test_group_state_and_action_reach_every_booster_robot(client, publisher):
     })
     assert response.status_code == 200, response.text
     body = response.json()
+    assert body['execute_at'] is not None
     assert body['rejected'] == []
     assert {item['robot_id'] for item in body['accepted']} == {first['id'], second['id']}
     assert len(publisher.messages) == before + 2
 
     messages = [decode_booster(envelope) for _, envelope in publisher.messages[before:]]
     assert {message['device_number'] for message in messages} == {'K1-001', 'K1-002'}
+    assert len({message['command']['execute_at'] for message in messages}) == 1
+    assert {message['command']['execute_at'] for message in messages} == {body['execute_at']}
     for message in messages:
         command = message['command']
         assert command['action'] == 'state'
         assert command['state'] == 'lion'
         assert command['session_id'].startswith('group-')
         issued = datetime.fromisoformat(command['issued_at'])
+        execute = datetime.fromisoformat(command['execute_at'])
         expires = datetime.fromisoformat(command['expires_at'])
-        assert 29 <= (expires - issued).total_seconds() <= 31
+        assert 0.7 <= (execute - issued).total_seconds() <= 0.9
+        assert 29 <= (expires - execute).total_seconds() <= 31
 
     before_action = len(publisher.messages)
     action = client.post('/api/v1/control/group/commands', json={
@@ -989,13 +1001,16 @@ def test_group_state_and_action_reach_every_booster_robot(client, publisher):
     })
     assert action.status_code == 200, action.text
     assert len(publisher.messages) == before_action + 2
+    action_messages = []
     for _, envelope in publisher.messages[before_action:]:
         command = decode_booster(envelope)['command']
+        action_messages.append(command)
         assert command['action'] == 'action'
         assert command['action_id'] == 'lion-prepare'
-        issued = datetime.fromisoformat(command['issued_at'])
+        execute = datetime.fromisoformat(command['execute_at'])
         expires = datetime.fromisoformat(command['expires_at'])
-        assert 9 <= (expires - issued).total_seconds() <= 11
+        assert 9 <= (expires - execute).total_seconds() <= 11
+    assert len({command['execute_at'] for command in action_messages}) == 1
 
     # 高擎专有的 dance-1 不能借群控下发给 K1。
     before_invalid = len(publisher.messages)
@@ -1027,8 +1042,9 @@ def test_group_turn_and_stop_reach_booster_robots(client, publisher):
     })
     assert turn.status_code == 200, turn.text
     assert len(publisher.messages) == before + 2
-    for _, envelope in publisher.messages[before:]:
-        command = decode_booster(envelope)['command']
+    turn_commands = [decode_booster(envelope)['command'] for _, envelope in publisher.messages[before:]]
+    assert len({command['execute_at'] for command in turn_commands}) == 1
+    for command in turn_commands:
         assert command['action'] == 'move'
         assert command['direction'] == 'turn_right'
         assert command['session_id'].startswith('group-')
@@ -1042,8 +1058,10 @@ def test_group_turn_and_stop_reach_booster_robots(client, publisher):
     })
     assert stop.status_code == 200, stop.text
     assert len(publisher.messages) == before_stop + 2
-    for _, envelope in publisher.messages[before_stop:]:
-        assert decode_booster(envelope)['command']['action'] == 'stop'
+    stop_commands = [decode_booster(envelope)['command'] for _, envelope in publisher.messages[before_stop:]]
+    assert len({command['execute_at'] for command in stop_commands}) == 1
+    for command in stop_commands:
+        assert command['action'] == 'stop'
 
     invalid = client.post('/api/v1/control/group/commands', json={
         'brand': 'booster',
@@ -1076,9 +1094,20 @@ def test_group_rejects_brand_without_group_control(client, publisher):
 def test_control_environment_settings(monkeypatch):
     monkeypatch.setenv('WONDERMEET_CONTROL_ENABLED', 'yes')
     monkeypatch.setenv('WONDERMEET_CONTROL_LEASE_SECONDS', '999')
+    monkeypatch.setenv('WONDERMEET_GROUP_EXECUTE_LEAD_SECONDS', 'abc')
     settings = Settings.from_env()
     assert settings.control_enabled is True
     assert settings.control_lease_seconds == 120
+    assert settings.group_execute_lead_seconds == 0.8
+
+
+def test_group_execute_lead_is_bounded(monkeypatch):
+    monkeypatch.setenv('WONDERMEET_GROUP_EXECUTE_LEAD_SECONDS', '0.01')
+    assert Settings.from_env().group_execute_lead_seconds == 0.05
+    monkeypatch.setenv('WONDERMEET_GROUP_EXECUTE_LEAD_SECONDS', '9')
+    assert Settings.from_env().group_execute_lead_seconds == 3.0
+    monkeypatch.setenv('WONDERMEET_GROUP_EXECUTE_LEAD_SECONDS', 'nan')
+    assert Settings.from_env().group_execute_lead_seconds == 0.8
 
 
 def test_control_is_enabled_by_default(monkeypatch):

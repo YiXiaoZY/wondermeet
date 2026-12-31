@@ -174,6 +174,8 @@ class GroupControlStatus(BaseModel):
     state_labels: dict[str, str] = {}
     actions: list[ControlAction]
     moves: list[str]
+    # 该品牌的群控桥是否支持 command.execute_at 定时同步执行。
+    scheduled: bool = False
     models: list[GroupModelStatus]
 
 
@@ -191,6 +193,8 @@ class GroupRejected(BaseModel):
 class GroupCommandResult(BaseModel):
     group_id: str
     command: GroupCommand
+    # 同一批群控指令的统一执行时刻（UTC ISO 8601），机器人侧到点再执行。
+    execute_at: str | None = None
     accepted: list[GroupAccepted]
     rejected: list[GroupRejected]
 
