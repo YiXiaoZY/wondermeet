@@ -164,6 +164,17 @@ Video recorder (Hikvision NVR, read-only):
 - API: `GET /api/v1/cameras/nvr`, `GET /api/v1/cameras/{id}/snapshot` (`image/jpeg`; 503 if the recorder is not configured, 404 if the IP is not on the recorder).
 - Scripts for troubleshooting the recorder: `scripts\probe_hik_nvr.py --scan` (find devices, no password needed), `--ip 192.168.1.118` (read-only probe).
 
+### Band control (乐队控制, USB wireless module)
+
+"Band control" (乐队控制) in the bottom navigation runs Unitree band performances: connect → prepare → choose and play a song → stop → finish. It does not go through the backend or MQTT; the browser sends commands directly to the band devices through a USB wireless module (CH340 / WSN-31, 9600 8N1 by default).
+
+- Plug the USB module into **the device that opens the web page**. Browsers only allow USB access on local addresses or HTTPS pages: on a computer, open `http://localhost:8000` with Chrome / Edge. It cannot connect from an HTTP address with a LAN IP, and Chrome on Android requires HTTPS.
+- The wireless module only sends and never receives, so the page status only means that a command has been sent. Playing stops automatically when the song duration is reached, or at any time with "Stop playing" (停止演奏).
+- Playlist: right-click a song (long-press on a phone) and choose "Play next" (下一首播放) or "Add to end of list" (加到列表末尾). Stop is sent 1 second after the current song ends, and the next song starts 5 seconds later. After a manual stop, the next song does not start, and the list is kept.
+- Devices do not report playback progress, so the end of a song is judged by its duration, 5 minutes for every song by default (`DEFAULT_SONG_SECONDS`). You can enter the duration of a song on the page, or tap "Just finished, record duration" (刚放完，记录时长) right after it ends. It is saved in the current browser; to share it with all computers, write it to `duration` (seconds) in the song table.
+- Switching to another page does not interrupt playing. Refreshing or closing the page disconnects USB; after reconnecting, it recovers from the last state (if it disconnected while playing, you must stop first).
+- Song numbers, BPM, entry times and singer actions are in `frontend/src/band/songs.ts`, and device addresses and the send interval are in `frontend/src/band/show.ts`. Rebuild the frontend after changing them.
+
 ### Robot video (camera push)
 
 The "front view" (前视画面) in the takeover console does not use venue cameras. A separate frame-pushing bridge on the robot sends JPEG frames to the platform. The platform keeps only the latest frame of each device in memory, so opening several browsers still uses only one stream of bandwidth from the robot. For protocol details, see `docs/robot-camera-channel.md`.

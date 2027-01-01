@@ -15,6 +15,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `backend/app/cameras.py`、`venue_video.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位与 WebRTC 信令代理、go2rtc 视频网关进程管理（`tools/go2rtc/go2rtc.exe`，密码只走环境变量）、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
 - `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`，定时任务测试在 `backend/tests/test_schedules.py`。
 - `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`，定时任务编辑器为 `SchedulePanel.vue`。
+- `frontend/src/band/`、`BandControl.vue` — 乐队控制：浏览器经 USB 无线模块（Web Serial / WebUSB）直接发指令，不走后端、MQTT 和 `capabilities.py` 白名单；曲目在 `songs.ts`，发送间隔和节拍为现场实测值，不要随意改。
 - `docs/` — 控制通道、定时任务、相机通道与机器人侧接入文档，见下文「控制协议」与 `docs/robot-camera-channel.md`。
 - `bridge/ros2_ws/src/wondermeet_g1_mqtt/` — 宇树 G1 发送节点 + 平台端 `mqtt_receiver_node`。
 - `bridge/ros2_ws/src/wondermeet_booster_mqtt/` — Booster K1 发送节点（只在机器人上编译，依赖厂商 `booster_interface`）。

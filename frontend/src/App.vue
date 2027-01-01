@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref,computed,onMounted,onUnmounted} from 'vue'
-import {ArrowUpRight,ArrowLeft,ArrowRight,Plus,Search,WifiOff,ChevronRight,ChevronDown,LayoutGrid,Cctv,UserRound,Settings2,LogOut,Bell,RefreshCw,Activity,ShieldCheck,BatteryMedium,MapPin,Box,Radio,Thermometer,Clock3,CheckCheck,Info,Trash2,LoaderCircle,Network,FlaskConical,TriangleAlert,PlugZap,Pencil,Gamepad2,Users,CalendarClock} from 'lucide-vue-next'
+import {ArrowUpRight,ArrowLeft,ArrowRight,Plus,Search,WifiOff,ChevronRight,ChevronDown,LayoutGrid,Cctv,UserRound,Settings2,LogOut,Bell,RefreshCw,Activity,ShieldCheck,BatteryMedium,MapPin,Box,Radio,Thermometer,Clock3,CheckCheck,Info,Trash2,LoaderCircle,Network,FlaskConical,TriangleAlert,PlugZap,Pencil,Gamepad2,Users,CalendarClock,Music} from 'lucide-vue-next'
 import VenueCameraPlayer from './components/VenueCameraPlayer.vue'
 import {api,apiBase} from './api'
 import type {Brand,Robot,Camera,CameraGateway,NvrStatus,NvrChannel,ScheduleSeed} from './api'
@@ -16,6 +16,8 @@ import G1Control from './components/G1Control.vue'
 import RobotControl from './components/RobotControl.vue'
 import GroupControl from './components/GroupControl.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
+import BandControl from './components/BandControl.vue'
+import {bandActive,bandConnected} from './band/show'
 
 const brandPhotos:Record<string,{src:string;alt:string}>={
   unitree:{src:unitreePhoto,alt:'宇树 G1 机器人'},
@@ -26,7 +28,7 @@ const brandPhotos:Record<string,{src:string;alt:string}>={
   agibot:{src:agibotPhoto,alt:'智元 灵犀 X2 机器人'},
 }
 
-type Tab='robots'|'cameras'|'profile'
+type Tab='robots'|'cameras'|'band'|'profile'
 const tab=ref<Tab>('robots'),brandId=ref(''),brands=ref<Brand[]>([]),robots=ref<Robot[]>([]),cameras=ref<Camera[]>([])
 const loading=ref(true),refreshing=ref(false),backendOnline=ref(false),error=ref(''),search=ref(''),filter=ref('all'),lastSync=ref('')
 const modal=ref<'robot'|'camera'|'settings'|'history'|null>(null),detailId=ref(''),controlId=ref(''),groupOpen=ref(false),scheduleOpen=ref(false),scheduleSeed=ref<ScheduleSeed|null>(null),submitting=ref(false),formError=ref('')
@@ -85,7 +87,7 @@ function openSchedules(seed:ScheduleSeed|null=null){groupOpen.value=false;contro
 function scheduleFromGroup(seed:ScheduleSeed){groupOpen.value=false;openSchedules(seed)}
 function scheduleFromRobot(robotId:string){controlId.value='';openSchedules({robotIds:[robotId]})}
 function closeSchedules(){scheduleOpen.value=false;scheduleSeed.value=null}
-function syncHash(){const p=window.location.hash.replace(/^#[/]/,'').split('/');const next=p[0]==='cameras'?'cameras':p[0]==='profile'?'profile':'robots';const nextBrand=p[0]==='brands'?(p[1]||''):'';if(tab.value!==next||brandId.value!==nextBrand){search.value='';filter.value='all';listAll.value=false}tab.value=next;brandId.value=nextBrand}
+function syncHash(){const p=window.location.hash.replace(/^#[/]/,'').split('/');const next:Tab=p[0]==='cameras'||p[0]==='band'||p[0]==='profile'?p[0]:'robots';const nextBrand=p[0]==='brands'?(p[1]||''):'';if(tab.value!==next||brandId.value!==nextBrand){search.value='';filter.value='all';listAll.value=false}tab.value=next;brandId.value=nextBrand}
 let loadSequence=0
 async function load(){const seq=++loadSequence;try{const [b,r,c]=await Promise.all([api<Brand[]>('/brands'),api<Robot[]>('/robots'),api<Camera[]>('/cameras')]);if(seq!==loadSequence)return;brands.value=b;robots.value=r;cameras.value=c;backendOnline.value=true;void api<CameraGateway>('/cameras/gateway').then(g=>{if(seq===loadSequence)cameraGateway.value=g}).catch(()=>undefined);loadNvr();error.value='';lastSync.value=new Date().toLocaleTimeString('zh-CN',{hour12:false})}catch(e){if(seq!==loadSequence)return;backendOnline.value=false;error.value=e instanceof Error?e.message:'无法连接本地服务'}finally{if(seq===loadSequence)loading.value=false}void checkBuild()}
 async function refreshAll(){refreshing.value=true;await load();refreshing.value=false;notify(backendOnline.value?'设备列表已更新':'本地服务连接失败，请检查后端')}
@@ -108,12 +110,13 @@ async function showHistory(){historyLoading.value=true;historyError.value='';his
 function openSettings(){settingsBase.value=apiBase();settingsError.value='';modal.value='settings'}
 async function saveSettings(){settingsSaving.value=true;settingsError.value='';const old=apiBase();try{let value=settingsBase.value.trim().replace(/[/]$/,'');if(value){const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('请输入服务地址，如 http://192.168.1.10:8000');value=url.origin}localStorage.setItem('wm-api-base',value);try{await api('/health')}catch{localStorage.setItem('wm-api-base',old);throw new Error('无法连接该服务，原地址已保留。请确认服务已启动并允许跨域。')}await load();modal.value=null;notify('服务地址已保存并连接')}catch(e){settingsError.value=(e as Error).message}finally{settingsSaving.value=false}}
 function login(){const name=loginName.value.trim();if(!name){notify('请输入工作人员名称');return}userName.value=name;localStorage.setItem('wm-user',name);localStorage.removeItem('wm-logged-out');showLogin.value=false;navigate('robots')}
-function logout(){localStorage.setItem('wm-logged-out','1');showLogin.value=true}
+function logout(){if(bandActive.value){notify('乐队还在运行，请先到「乐队控制」停止');return}localStorage.setItem('wm-logged-out','1');showLogin.value=true}
 function saveProfile(){if(!profileDraft.value.trim())return;userName.value=profileDraft.value.trim().slice(0,32);localStorage.setItem('wm-user',userName.value);showProfileEdit.value=false;notify('工作人员名称已保存')}
 const buildId=(document.querySelector('script[type="module"]')?.getAttribute('src')||'').split('?')[0].split('/').pop()||''
 let buildCheckedAt=0
 async function checkBuild(){
-  if(!buildId||document.hidden||Date.now()-buildCheckedAt<15000)return
+  // 乐队的 USB 连接只存在于当前页面，自动刷新会中断演出。
+  if(bandConnected.value||!buildId||document.hidden||Date.now()-buildCheckedAt<15000)return
   buildCheckedAt=Date.now()
   try{
     const health=await api<{frontend_build?:string|null}>('/health')
@@ -153,11 +156,12 @@ onUnmounted(()=>{clearInterval(poll);clearTimeout(toastTimer.value);window.remov
       <template v-else-if="tab==='cameras'">
         <div class="page-heading"><div><h1>场馆监控</h1></div><button class="button primary" @click="cameraForm={name:'',ip:'',zone:'主展厅'};formError='';modal='camera'"><Plus :size="18"/>添加监控</button></div><div class="section-toolbar"><div class="section-title"><h2>全部监控点位</h2><span class="section-count">{{cameras.length}}</span></div><div class="camera-badges"><span v-if="nvr&&nvr.state!=='unconfigured'" class="status-badge" :class="nvr.state==='online'&&!nvr.reason?'online':'pending'" :title="nvrTitle">{{nvrLabel}}</span><span class="status-badge" :class="cameraGateway.state==='running'?'online':'pending'" :title="cameraGateway.reason">{{cameraGatewayLabel}}</span></div></div><div v-if="cameras.length" class="camera-grid"><article v-for="camera in cameras" :key="camera.id" class="camera-card"><div v-if="camera.status==='ready'||hasSnapshot(camera)" class="camera-placeholder camera-live" role="button" tabindex="0" :aria-label="`查看${camera.name}高清画面`" @click="cameraViewer=camera" @keydown.enter="cameraViewer=camera"><VenueCameraPlayer :camera-id="camera.id" :label="camera.name" :snapshot="hasSnapshot(camera)"/><span class="camera-label">{{camera.zone}}</span></div><div v-else class="camera-placeholder"><span class="camera-label">{{camera.zone}}</span><Cctv :size="42" stroke-width="1.25"/><p>{{camera.status_reason||'点位已登记 · 视频暂未接入'}}</p><span class="viewfinder top-left"></span><span class="viewfinder bottom-right"></span></div><div class="camera-card-body"><div><h3>{{camera.name}}</h3><p>{{camera.ip}}<span class="footer-separator">·</span>{{camera.zone}}<template v-if="nvrByIp[camera.ip]"><span class="footer-separator">·</span><span :class="nvrByIp[camera.ip].online===false?'nvr-offline':'nvr-online'">录像机 D{{nvrByIp[camera.ip].id}}{{nvrByIp[camera.ip].online===false?' 离线':nvrByIp[camera.ip].online?' 在线':''}}</span></template></p></div><button class="icon-button" :aria-label="`移除${camera.name}`" @click="removeCamera(camera.id)"><Trash2 :size="17"/></button></div></article></div><div v-else class="empty-state camera-empty"><span class="empty-icon"><Cctv :size="32"/></span><h3>暂无监控点位</h3><p>添加监控后在这里查看。</p><button class="button secondary" @click="cameraForm={name:'',ip:'',zone:'主展厅'};formError='';modal='camera'"><Plus :size="17"/>登记监控点位</button></div>
       </template>
+      <BandControl v-else-if="tab==='band'"/>
       <template v-else>
         <div class="page-heading"><div><h1>我的</h1></div></div><div class="profile-layout"><section class="profile-main"><div class="profile-header"><div class="avatar avatar-large"><UserRound :size="40" stroke-width="1.5"/><span class="avatar-dot"></span></div><div><div class="profile-name"><h2>{{userName}}</h2><button class="icon-button" aria-label="编辑名称" @click="profileDraft=userName;showProfileEdit=true"><Settings2 :size="17"/></button></div><span class="staff-badge"><ShieldCheck :size="12"/>场馆工作人员</span></div></div><div class="profile-stat-grid"><button class="profile-stat warm" @click="navigate('robots');listAll=true"><Box :size="25"/><strong>{{robots.length}}<small>台</small></strong><span>我的设备<ArrowUpRight :size="16"/></span></button><button class="profile-stat cool" @click="navigate('cameras')"><Cctv :size="25"/><strong>{{cameras.length}}<small>个</small></strong><span>监控点位<ArrowUpRight :size="16"/></span></button></div><div class="profile-menu"><button @click="openSettings"><span class="menu-icon mint"><Network :size="21"/></span><span>连接与服务设置</span><ChevronRight :size="18"/></button><button @click="navigate('robots');filter='alerts'"><span class="menu-icon blue"><Bell :size="21"/></span><span>设备告警</span><span v-if="alertCount" class="alert-count">{{alertCount}}</span><ChevronRight :size="18"/></button></div><button class="logout-button" @click="logout"><LogOut :size="17"/>退出登录</button></section></div>
       </template>
     </main>
-    <nav class="bottom-nav" aria-label="主导航"><div class="bottom-nav-inner"><button :class="{active:tab==='robots'}" @click="navigate('robots')"><LayoutGrid :size="21"/><span>机器人</span></button><button :class="{active:tab==='cameras'}" @click="navigate('cameras')"><Cctv :size="22"/><span>场馆监控</span></button><button :class="{active:tab==='profile'}" @click="navigate('profile')"><UserRound :size="21"/><span>我的</span></button></div></nav>
+    <nav class="bottom-nav" aria-label="主导航"><div class="bottom-nav-inner"><button :class="{active:tab==='robots'}" @click="navigate('robots')"><LayoutGrid :size="21"/><span>机器人</span></button><button :class="{active:tab==='cameras'}" @click="navigate('cameras')"><Cctv :size="22"/><span>场馆监控</span></button><button :class="{active:tab==='band'}" @click="navigate('band')"><Music :size="21"/><span>乐队控制</span><i v-if="bandActive" class="nav-live" role="img" aria-label="乐队运行中"></i></button><button :class="{active:tab==='profile'}" @click="navigate('profile')"><UserRound :size="21"/><span>我的</span></button></div></nav>
   </div>
 
   <Modal v-if="modal==='robot'" title="添加机器人" @close="closeModal"><form class="device-form" @submit.prevent="addRobot"><div class="form-row"><label>机器人品牌<select v-model="form.brand" @change="form.model=brands.find(b=>b.id===form.brand)?.models[0]||''"><option v-for="brand in brands" :value="brand.id" :key="brand.id">{{brand.name}}{{brand.english?' · '+brand.english:''}}</option></select></label><label>设备型号 <span class="required">*</span><input v-model="form.model" list="brand-model-options" placeholder="请输入实际设备型号" maxlength="40" required/><datalist id="brand-model-options"><option v-for="model in brands.find(b=>b.id===form.brand)?.models" :key="model" :value="model"/></datalist></label></div><label>设备编号 <span class="required">*</span><input v-model="form.number" placeholder="例如 G1-001，字母 / 数字 / - / _" pattern="[A-Za-z0-9_-]+" maxlength="32" required/></label><label>设备名称 <span class="required">*</span><input v-model="form.name" placeholder="例如：迎宾区小宇" maxlength="60" required/></label><div class="form-row ip-row"><label>机器人 / 采集服务 IP <span class="required">*</span><input v-model="form.ip" placeholder="192.168.1.120" inputmode="decimal" required/></label><label>服务端口<input v-model="form.port" type="number" min="1" max="65535" required/></label></div><label>所在区域<input v-model="form.zone" placeholder="主展厅" maxlength="40" required/></label><div class="form-info"><Info :size="18"/><p v-if="form.brand==='unitree'&&form.model==='G1'">G1 支持 ROS2 → MQTT 上传，按设备编号匹配。服务端口 8091 仅用于旧 HTTP 采集方式。</p><p v-else>状态接口待接入，可先登记设备。</p></div><p v-if="formError" class="form-error" role="alert">{{formError}}</p><div class="form-actions"><button type="button" class="button secondary" @click="closeModal">取消</button><button class="button primary" :disabled="submitting"><LoaderCircle v-if="submitting" class="spinning" :size="17"/><Plus v-else :size="17"/>{{submitting?'正在添加':'添加并连接'}}</button></div></form></Modal>
@@ -476,6 +480,8 @@ onUnmounted(()=>{clearInterval(poll);clearTimeout(toastTimer.value);window.remov
 .control-entry-copy>div>span{font-size:11px;color:var(--muted);line-height:1.5}
 .control-entry .button{flex:none}
 @media(max-width:640px){.control-entry{align-items:stretch}.control-entry .button{justify-content:center}}
+.nav-live{position:absolute;top:9px;right:8px;width:7px;height:7px;border-radius:50%;background:#e0a13a}
+.bottom-nav-inner{gap:clamp(0px,3vw,36px)}
 .group-entry-button{gap:6px}
 .group-count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ddf5ee;color:#12856f;font-size:10px;line-height:1}
 </style>
