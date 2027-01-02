@@ -1,6 +1,6 @@
 """把机器人上的 MQTT 令牌对齐到本机 .env 的 WONDERMEET_BRIDGE_TOKEN，并重启 G1 发布器。
 
-用法：python scripts/fix_g1_token.py [--apply]
+用法：python scripts/fix_g1_token.py [host] [user] [--apply]
 默认只做检查（打印机器人令牌哈希与本机期望值），--apply 才写入并重启发布器。
 """
 import hashlib
@@ -12,9 +12,9 @@ from pathlib import Path
 
 import paramiko
 
-HOST = "192.168.1.129"
-USER = "unitree"
-PASSWORD = "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN_PATH = "/home/unitree/.config/wondermeet/bridge_token"
 

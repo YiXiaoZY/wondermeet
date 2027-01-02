@@ -1,14 +1,14 @@
 """看清楚：哪些进程是开机自启的、哪些是手动起的，我们的发布器是否自启。
 
-用法：python scripts/probe_g1_autostart.py [host] [user] [password]
+用法：python scripts/probe_g1_autostart.py [host] [user]
 """
 import sys
 
 import paramiko
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "192.168.1.129"
-USER = sys.argv[2] if len(sys.argv) > 2 else "unitree"
-PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 
 CMD = r"""
 set +e

@@ -1,14 +1,14 @@
 """确认话题图变化的来源：开机时长、当前跑着哪些厂商应用、几个关键话题的发布者。
 
-用法：python scripts/probe_g1_graph.py [host] [user] [password]
+用法：python scripts/probe_g1_graph.py [host] [user]
 """
 import sys
 
 import paramiko
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "192.168.1.129"
-USER = sys.argv[2] if len(sys.argv) > 2 else "unitree"
-PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 
 CMD = r"""
 set +e

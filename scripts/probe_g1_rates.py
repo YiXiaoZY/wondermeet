@@ -1,14 +1,14 @@
 """第三阶段排查：DDS 数据面是否通、哪些话题真的在出数据、本机 unitree_ros2 版本与文档。
 
-用法：python scripts/probe_g1_rates.py [host] [user] [password]
+用法：python scripts/probe_g1_rates.py [host] [user]
 """
 import sys
 
 import paramiko
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "192.168.1.129"
-USER = sys.argv[2] if len(sys.argv) > 2 else "unitree"
-PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 
 SCRIPT = r"""
 set +e

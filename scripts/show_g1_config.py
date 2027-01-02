@@ -1,14 +1,14 @@
 """读取机器人上已安装的发布器配置（令牌值打码）。
 
-用法：python scripts/show_g1_config.py [host] [user] [password]
+用法：python scripts/show_g1_config.py [host] [user]
 """
 import sys
 
 import paramiko
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "192.168.1.129"
-USER = sys.argv[2] if len(sys.argv) > 2 else "unitree"
-PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 
 CMD = (
     "for f in ~/wondermeet_mqtt_ws/install/wondermeet_g1_mqtt/share/"

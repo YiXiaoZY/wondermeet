@@ -1,14 +1,14 @@
 """在 G1 板载 NX 上执行一组只读排查命令（ssh 密码登录，仅用于现场排障）。
 
-用法：python scripts/probe_g1_host.py [host] [user] [password]
+用法：python scripts/probe_g1_host.py [host] [user]
 """
 import sys
 
 import paramiko
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "192.168.1.129"
-USER = sys.argv[2] if len(sys.argv) > 2 else "unitree"
-PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 
 SCRIPT = r"""
 set +e

@@ -1,6 +1,6 @@
 """在机器人上校验 MQTT 令牌哈希，并与本机 .env 里的两个令牌对比。
 
-用法：python scripts/check_robot_token.py [host] [user] [password]
+用法：python scripts/check_robot_token.py [host] [user]
 """
 import hashlib
 import re
@@ -9,9 +9,9 @@ from pathlib import Path
 
 import paramiko
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "192.168.1.129"
-USER = sys.argv[2] if len(sys.argv) > 2 else "unitree"
-PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "123"
+from _g1_ssh import g1_target
+
+HOST, USER, PASSWORD = g1_target()
 
 ROOT = Path(__file__).resolve().parents[1]
 
