@@ -10,7 +10,7 @@ Two modes, neither changes anything on the device:
   2. Read the NVR (needs its admin password): device info, channel list and
      online state, stream codecs, hard disks, recordings of the last 24 h,
      snapshot and event-stream availability.
-       .venv-win\\Scripts\\python.exe scripts\\probe_hik_nvr.py --ip 192.168.1.118
+       .venv-win\\Scripts\\python.exe scripts\\probe_hik_nvr.py --ip 192.168.1.120
 
 The password is read from the NVR_PASS environment variable or asked for in the
 terminal (not echoed, never written anywhere). The script stops at the first
