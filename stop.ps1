@@ -24,6 +24,13 @@ function Write-Warn2($text) { Write-Host $text -ForegroundColor Yellow }
 function Write-Err2($text) { Write-Host "停止失败：$text" -ForegroundColor Red }
 
 # ---------------------------------------------------------------- .env ----
+# Env: changes outlive the script in the same PowerShell window. Drop what the last
+# start.ps1/stop.ps1 run loaded, so a setting commented out or deleted in .env is
+# really gone. Variables set by hand in the window are not in the list and stay.
+foreach ($name in "$env:_WM_DOTENV_KEYS".Split(';')) {
+    if ($name) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
+}
+$dotenvKeys = @()
 if (Test-Path '.env') {
     foreach ($raw in Get-Content '.env' -Encoding UTF8) {
         $line = $raw.Trim()
@@ -34,8 +41,11 @@ if (Test-Path '.env') {
             $value = $value.Substring(1, $value.Length - 2)
         }
         Set-Item -Path "Env:$key" -Value $value
+        # Only our own settings: never unset something like PATH.
+        if ($key -match '^(WONDERMEET_\w+|PORT|HOST)$') { $dotenvKeys += $key }
     }
 }
+$env:_WM_DOTENV_KEYS = $dotenvKeys -join ';'
 
 $filterByPort = $Port -gt 0
 $effectivePort = if ($filterByPort) { $Port } elseif ($env:PORT) { [int]$env:PORT } else { 8000 }
