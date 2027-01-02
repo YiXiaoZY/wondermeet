@@ -16,6 +16,8 @@ from .demo import DemoService, demo_router
 from .g1_control.routes import g1_control_router
 from .g1_control.service import G1ControlService
 from .lifecycle import application_lifespan, create_g1_ack_subscriber, create_subscriber
+from .music.routes import music_router
+from .music.service import MusicService
 from .robots.routes import robot_router
 from .robots.store import RobotNotFound, RobotStore
 from .robots.views import robot_view
@@ -58,6 +60,7 @@ def create_app(
     control = ControlService(robots, credentials, settings, view, publisher=control_publisher)
     schedules = ScheduleService(robots, control, settings, view)
     frames = FrameStore()
+    music = MusicService(settings.music_token, settings.data_dir)
     g1_control = G1ControlService(
         robots, credentials, settings, view, publisher=control_publisher
     )
@@ -68,6 +71,7 @@ def create_app(
         cameras.initialize()
         credentials.initialize()
         schedules.initialize()
+        music.initialize()
 
     lifespan = application_lifespan(
         settings, initialize=initialize, ingest=ingest, subscriber_factory=subscriber_factory,
@@ -82,6 +86,7 @@ def create_app(
     app.state.control = control
     app.state.schedules = schedules
     app.state.frames = frames
+    app.state.music = music
     app.state.venue_video = venue_video
     app.state.venue_nvr = venue_nvr
     app.state.g1_control = g1_control
@@ -101,6 +106,7 @@ def create_app(
     app.include_router(robot_router(robots, view, poller.refresh, demo.update))
     app.include_router(control_router(control, zq_events))
     app.include_router(schedule_router(schedules))
+    app.include_router(music_router(music))
     app.include_router(g1_control_router(g1_control))
     app.include_router(telemetry_router(robots, credentials, view))
     app.include_router(demo_router(demo))

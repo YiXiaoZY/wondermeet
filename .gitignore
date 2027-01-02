@@ -9,6 +9,7 @@ __pycache__/
 .env.*
 !.env.example
 work/
+bridge/windows_music_player/bin/
 tools/go2rtc/
 bridge/ros2_ws/build/
 bridge/ros2_ws/install/

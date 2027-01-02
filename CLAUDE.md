@@ -12,6 +12,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `backend/app/telemetry/` — MQTT 验签、密钥选择、订阅传输（Python paho 或 C++ 接收进程）、旧 HTTP 采集和遥测路由。共享遥测模型 `Snapshot` 在 `backend/app/snapshots.py`。
 - `backend/app/control/` — 单机接管、群控、能力/动作白名单、会话租约和独立 MQTT 控制发布。
 - `backend/app/schedules/` — 定时任务：动作/状态时间线、单机与群控执行、循环/停止/运行日志，SQLite 持久化。
+- `backend/app/music/` — 功放音乐：向功放电脑上的播放程序转发指令和上传文件（密钥 `WONDERMEET_MUSIC_TOKEN`），播放状态和歌曲以播放程序为准。
 - `backend/app/cameras.py`、`venue_video.py`、`video.py`、`demo.py`、`web.py` — 场馆摄像头点位与 WebRTC 信令代理、go2rtc 视频网关进程管理（`tools/go2rtc/go2rtc.exe`，密码只走环境变量）、机器人相机帧缓存与 MJPEG 路由、演示数据、健康检查与前端托管。
 - `backend/tests/` — pytest；控制测试在 `backend/tests/test_control.py`，定时任务测试在 `backend/tests/test_schedules.py`。
 - `frontend/` — Vue 3 + TS + Vite；`frontend/dist` 由后端直接托管。控制台组件为 `RobotControl.vue`、`GroupControl.vue`，定时任务编辑器为 `SchedulePanel.vue`。
@@ -22,6 +23,7 @@ ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；�
 - `bridge/ros2_ws/src/wondermeet_engineai_mqtt/` — 众擎 PM01 只读遥测节点 + 独立控制节点（Python，只有状态切换；2026-12-15 已实机联调，遥测与控制均为机器人上的 systemd 开机自启服务）。
 - `bridge/ros2_ws/src/unitree_hg/` — 宇树消息覆盖包。
 - `bridge/ros1_ws/` — 高擎 Mini Hi/Pi 的 ROS1 Python 桥。
+- `bridge/windows_music_player/` — 功放电脑上的 Windows 播放程序（C# 5，用系统自带 csc 编译），只输出到指定蓝牙设备，断开即暂停。
 - `scripts/` — 诊断、测试遥测发布、Mosquitto 配置脚本。`work/` 是临时工作目录，非产品代码。
 
 ## 常用命令（Windows 开发机）

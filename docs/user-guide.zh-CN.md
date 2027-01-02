@@ -165,6 +165,30 @@ Booster K1（ROS 2 Humble，机载 Ubuntu 22.04 aarch64）走同一条 MQTT 签�
 - 接口：`GET /api/v1/cameras/nvr`、`GET /api/v1/cameras/{id}/snapshot`（`image/jpeg`；录像机未配置 503，该 IP 不在录像机里 404）。
 - 排查录像机可用脚本：`scripts\probe_hik_nvr.py --scan`（找设备，不需要密码）、`--ip NVR_IP`（只读探测）。
 
+### 功放音乐（网页播放器）
+
+底部导航的「音乐」控制现场功放。歌曲存放在连接功放的 Windows 电脑（功放电脑）上，由播放程序
+`bridge/windows_music_player/` 播放；平台只转发指令，不存歌曲。
+
+- 支持播放/暂停、上一首/下一首、进度、音量、四种播放模式、搜索、上传和删除。上传支持 MP3、WAV、FLAC、M4A、WMA、AAC，单首不超过 200 MB；删除会移到功放电脑的回收站。
+- 播放程序主动连接平台，功放电脑不用开放端口。平台离线时，正在放的歌会继续；播放程序离线时，平台拒绝指令，不会事后补发。
+- 只向指定的蓝牙设备输出。蓝牙断开会自动暂停，不会改从电脑扬声器外放；重新连上后要手动点播放。
+- 音量调的是 Windows 里该蓝牙设备的音量，蓝牙按档位取整，可能差 1%。功放旋钮仍然有效。
+- 和平台其他功能一样没有登录校验，局域网内能打开页面的人都能操作。
+
+安装：
+
+1. 生成一个随机密钥，写进平台 `.env` 的 `WONDERMEET_MUSIC_TOKEN`，重启后端。留空则关闭此功能。
+2. 在功放电脑上配对并连接功放，把 `bridge/windows_music_player` 复制过去，把同一个密钥存成文件，再运行：
+
+```powershell
+.\install.ps1 -Server http://PLATFORM_IP:8000 -Device SH-7600 -Folder D:\WonderMeetMusic -TokenFile .\token.txt
+```
+
+`-Device` 是 Windows 声音输出里的设备名（包含即可）。脚本用系统自带编译器生成程序，装到
+`%LOCALAPPDATA%\WonderMeetMusic`，并注册登录后自动启动的计划任务 `WonderMeetMusic`；电脑需要登录 Windows 才会播放。
+升级时重新运行，可省略 `-TokenFile`。日志是安装目录下的 `agent.log`。
+
 ### 机器人视频（相机推流）
 
 接管控制台里的「前视画面」不走场馆摄像头，而是由机器人侧的独立推帧桥把 JPEG 帧推给平台；平台只在内存里保留每台设备最新一帧，多开浏览器也只占一份带宽。协议细节见 `docs/robot-camera-channel.md`。

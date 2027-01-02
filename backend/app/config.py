@@ -66,6 +66,8 @@ class Settings:
     nvr_port: int = 80
     nvr_user: str = 'admin'
     nvr_password: str = field(default='', repr=False)
+    # Shared secret of the amplifier playback agent; empty disables the music player.
+    music_token: str = field(default='', repr=False)
 
     @property
     def mqtt_enabled(self) -> bool:
@@ -109,4 +111,5 @@ class Settings:
             nvr_port=_bounded_int(os.environ.get('WONDERMEET_NVR_PORT'), 80, 1, 65535),
             nvr_user=os.environ.get('WONDERMEET_NVR_USER', 'admin').strip() or 'admin',
             nvr_password=os.environ.get('WONDERMEET_NVR_PASSWORD', ''),
+            music_token=os.environ.get('WONDERMEET_MUSIC_TOKEN', '').strip(),
         )

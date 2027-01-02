@@ -167,6 +167,31 @@ Video recorder (Hikvision NVR, read-only):
 - API: `GET /api/v1/cameras/nvr`, `GET /api/v1/cameras/{id}/snapshot` (`image/jpeg`; 503 if the recorder is not configured, 404 if the IP is not on the recorder).
 - Scripts for troubleshooting the recorder: `scripts\probe_hik_nvr.py --scan` (find devices, no password needed), `--ip NVR_IP` (read-only probe).
 
+### Amplifier music (web player)
+
+The 音乐 (Music) tab controls the venue amplifier. Songs live on the Windows PC connected to the amplifier and are
+played by the agent in `bridge/windows_music_player/`; the platform only relays commands and stores no songs.
+
+- Play/pause, previous/next, seek, volume, four play modes, search, upload and delete. Uploads accept MP3, WAV, FLAC, M4A, WMA and AAC up to 200 MB each; deleted songs go to that PC's recycle bin.
+- The agent connects out to the platform, so the amplifier PC needs no open port. If the platform goes offline, the current song keeps playing. If the agent is offline, commands are refused and never delivered later.
+- Audio only goes to the named Bluetooth device. Losing Bluetooth pauses playback instead of switching to the PC speakers; press play after it reconnects.
+- The volume slider sets that Bluetooth device's Windows volume, which is rounded to Bluetooth steps and may differ by 1%. The amplifier's own knob still applies.
+- Like the rest of the platform there is no login check: anyone on the LAN who can open the page can control it.
+
+Installation:
+
+1. Generate a random secret, set it as `WONDERMEET_MUSIC_TOKEN` in the platform's `.env`, and restart the backend. Leave it empty to disable the feature.
+2. Pair and connect the amplifier on its PC, copy `bridge/windows_music_player` there, save the same secret to a file, and run:
+
+```powershell
+.\install.ps1 -Server http://PLATFORM_IP:8000 -Device SH-7600 -Folder D:\WonderMeetMusic -TokenFile .\token.txt
+```
+
+`-Device` is (part of) the device name in the Windows sound outputs. The script builds the agent with the compiler
+included in Windows, installs it to `%LOCALAPPDATA%\WonderMeetMusic`, and registers the scheduled task `WonderMeetMusic`, which starts
+at logon; someone must be signed in to Windows for music to play. Run it again to upgrade (`-TokenFile` may be omitted). The log is
+`agent.log` in the install folder.
+
 ### Robot video (camera push)
 
 The "front view" (前视画面) in the takeover console does not use venue cameras. A separate frame-pushing bridge on the robot sends JPEG frames to the platform. The platform keeps only the latest frame of each device in memory, so opening several browsers still uses only one stream of bandwidth from the robot. For protocol details, see `docs/robot-camera-channel.md`.
