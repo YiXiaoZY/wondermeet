@@ -28,6 +28,8 @@ UPLOAD_SECONDS = 120.0
 RESERVED_NAME = re.compile(r'(con|prn|aux|nul|com\d|lpt\d)(\..*)?', re.IGNORECASE)
 
 PlayMode = Literal['order', 'loop', 'one', 'shuffle']
+# Effects live in their own folder and play over the music, never in its queue.
+Kind = Literal['music', 'effect']
 
 
 class MusicError(RuntimeError):
@@ -54,6 +56,8 @@ class AgentState(BaseModel):
     mode: PlayMode = 'loop'
     message: str = Field(default='', max_length=300)
     tracks: list[Track] = Field(default_factory=list, max_length=5000)
+    effect: str | None = Field(default=None, max_length=255)
+    effects: list[Track] = Field(default_factory=list, max_length=5000)
 
 
 class CommandResult(BaseModel):
@@ -74,7 +78,7 @@ def track_name(value: str) -> str:
         not name or len(name) > 200 or name.startswith('.')
         or re.search(r'[\\/:*?"<>|\x00-\x1f]', name) or RESERVED_NAME.fullmatch(name)
     ):
-        raise MusicError(422, '歌曲文件名无效')
+        raise MusicError(422, '文件名无效')
     if Path(name).suffix.lower() not in AUDIO_EXTENSIONS:
         raise MusicError(415, '只支持 MP3、WAV、FLAC、M4A、WMA、AAC 文件')
     return name
@@ -155,17 +159,22 @@ class MusicService:
             raise MusicError(409, result.error or '功放电脑执行失败')
         return self.view()
 
-    def require_track(self, name: str) -> str:
-        if self.state is None or all(item.name != name for item in self.state.tracks):
-            raise MusicError(404, '歌曲不存在，列表可能已更新')
+    def _files(self, kind: Kind) -> list[Track]:
+        if self.state is None:
+            return []
+        return self.state.effects if kind == 'effect' else self.state.tracks
+
+    def require_track(self, name: str, kind: Kind = 'music') -> str:
+        if all(item.name != name for item in self._files(kind)):
+            raise MusicError(404, '文件不存在，列表可能已更新')
         return name
 
-    def prepare_upload(self, name: str) -> tuple[str, str, Path]:
+    def prepare_upload(self, name: str, kind: Kind) -> tuple[str, str, Path]:
         name = track_name(name)
         if not self.configured or not self.online:
             raise MusicError(503, '功放电脑未连接，暂时不能上传')
-        if any(item.name.lower() == name.lower() for item in self.state.tracks):
-            raise MusicError(409, f'已有同名歌曲：{name}')
+        if any(item.name.lower() == name.lower() for item in self._files(kind)):
+            raise MusicError(409, f'已有同名文件：{name}')
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         upload_id = uuid.uuid4().hex
         return name, upload_id, self.upload_dir / upload_id

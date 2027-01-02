@@ -4,6 +4,7 @@
 // fetched from the platform. All connections are outbound, so this PC needs no
 // open port. Audio never falls back to another output: when the device goes
 // away, playback pauses and stays paused until someone presses play.
+// Sound effects sit in a subfolder and play over the music, outside its queue.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -67,18 +68,20 @@ class Player {
   [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
 
   readonly object gate = new object();
-  readonly string folder, deviceName, modeFile;
+  readonly string folder, effectFolder, deviceName, modeFile;
   readonly Random random = new Random();
   readonly Dictionary<string, double?> durations = new Dictionary<string, double?>();
-  List<FileInfo> files = new List<FileInfo>();
+  List<FileInfo> files = new List<FileInfo>(), effects = new List<FileInfo>();
   DeviceInformation device;
-  MediaPlayer media;
+  MediaPlayer media, effectMedia;
+  string effect;
   string track, status = "stopped", mode = "loop", message = "";
   double resumeAt;
 
   public Player(string folder, string deviceName, string modeFile) {
     this.folder = folder; this.deviceName = deviceName; this.modeFile = modeFile;
-    Directory.CreateDirectory(folder);
+    effectFolder = Path.Combine(folder, "音效");
+    Directory.CreateDirectory(effectFolder);
     if (File.Exists(modeFile)) SetMode(File.ReadAllText(modeFile).Trim());
   }
 
@@ -94,6 +97,7 @@ class Player {
       if (d.IsEnabled && d.Name.IndexOf(deviceName, StringComparison.OrdinalIgnoreCase) >= 0) { found = d; break; }
     lock (gate) {
       if (found == null && device != null) {
+        StopEffect();
         if (status == "playing") { Suspend(); message = "功放蓝牙已断开，音乐已自动暂停"; }
         else Suspend();
       } else if (found != null && device == null && message.StartsWith("功放蓝牙")) {
@@ -104,7 +108,7 @@ class Player {
     }
     string pending = null;
     lock (gate) {
-      FileInfo f = files.FirstOrDefault(x => !durations.ContainsKey(Key(x)));
+      FileInfo f = files.Concat(effects).FirstOrDefault(x => !durations.ContainsKey(Key(x)));
       if (f != null) pending = f.FullName;
     }
     if (pending != null) {
@@ -115,14 +119,25 @@ class Player {
     }
   }
 
-  static string Key(FileInfo f) { return f.Name + "|" + f.Length + "|" + f.LastWriteTimeUtc.Ticks; }
+  static string Key(FileInfo f) { return f.FullName + "|" + f.Length + "|" + f.LastWriteTimeUtc.Ticks; }
 
   void ListFiles() {
-    try {
-      files = new DirectoryInfo(folder).GetFiles().Where(f => Extensions.Contains(f.Extension.ToLowerInvariant())
-        && !f.Name.StartsWith(".") && (f.Attributes & System.IO.FileAttributes.Hidden) == 0).ToList();
-      files.Sort((a, b) => StrCmpLogicalW(a.Name, b.Name));
-    } catch (IOException) { files = new List<FileInfo>(); message = "找不到音乐文件夹"; }
+    try { files = AudioFiles(folder); }
+    catch (IOException) { files = new List<FileInfo>(); message = "找不到音乐文件夹"; }
+    try { effects = AudioFiles(effectFolder); }
+    catch (IOException) { effects = new List<FileInfo>(); }
+  }
+
+  static List<FileInfo> AudioFiles(string path) {
+    List<FileInfo> found = new DirectoryInfo(path).GetFiles().Where(f => Extensions.Contains(f.Extension.ToLowerInvariant())
+      && !f.Name.StartsWith(".") && (f.Attributes & System.IO.FileAttributes.Hidden) == 0).ToList();
+    found.Sort((a, b) => StrCmpLogicalW(a.Name, b.Name));
+    return found;
+  }
+
+  List<Json> Describe(List<FileInfo> list) {
+    return list.Select(f => { double? s; durations.TryGetValue(Key(f), out s);
+      return new Json { { "name", f.Name }, { "size", f.Length }, { "duration", s } }; }).ToList();
   }
 
   public Json State() {
@@ -134,11 +149,10 @@ class Player {
       int? volume = null;
       if (device != null) try { volume = Volume.Get(device.Id); } catch (Exception) { }
       return new Json {
-        { "version", "1" }, { "device", device != null ? device.Name : deviceName }, { "device_connected", device != null },
+        { "version", "2" }, { "device", device != null ? device.Name : deviceName }, { "device_connected", device != null },
         { "status", status }, { "track", track }, { "position", Position() }, { "duration", Math.Max(0, length) },
         { "volume", volume }, { "mode", mode }, { "message", message },
-        { "tracks", files.Select(f => { double? s; durations.TryGetValue(Key(f), out s);
-            return new Json { { "name", f.Name }, { "size", f.Length }, { "duration", s } }; }).ToList() }
+        { "tracks", Describe(files) }, { "effect", effect }, { "effects", Describe(effects) }
       };
     }
   }
@@ -183,6 +197,34 @@ class Player {
   // The flag belongs to the calling thread, so only the refresh thread sets it.
   public void KeepAwake() { lock (gate) SetThreadExecutionState(status == "playing" ? 0x80000001 : 0x80000000); }
 
+  void StartEffect(string name) {
+    if (device == null) throw new UserError("功放蓝牙未连接，无法播放");
+    string path = Inside(name, "effect");
+    if (!File.Exists(path)) throw new UserError("音效文件不存在");
+    StopEffect();
+    MediaPlayer p = new MediaPlayer();
+    p.CommandManager.IsEnabled = false;
+    p.AudioDevice = device;
+    p.MediaEnded += (s, e) => ThreadPool.QueueUserWorkItem(_ => EffectDone(s, null));
+    p.MediaFailed += (s, e) => ThreadPool.QueueUserWorkItem(_ => EffectDone(s, e.Error.ToString()));
+    p.Source = MediaSource.CreateFromUri(new Uri(path));
+    effectMedia = p; effect = name;
+    p.Play();
+  }
+
+  void StopEffect() {
+    MediaPlayer old = effectMedia; effectMedia = null; effect = null;
+    if (old != null) old.Dispose();
+  }
+
+  void EffectDone(MediaPlayer sender, string error) {
+    lock (gate) {
+      if (effectMedia != sender) return;
+      StopEffect();
+      if (error != null) { Program.Log("effect failed: " + error); message = "音效播放失败，文件可能已损坏"; }
+    }
+  }
+
   void Ended(MediaPlayer sender) {
     lock (gate) {
       if (media != sender) return;
@@ -221,7 +263,7 @@ class Player {
 
   public void Run(string action, Json c) {
     lock (gate) {
-      object o; string name = c.TryGetValue("track", out o) ? o as string : null;
+      object o; string name = c.TryGetValue("track", out o) ? o as string : null, kind = Kind(c);
       switch (action) {
         case "play":
           if (name != null) Start(name, 0);
@@ -236,6 +278,8 @@ class Player {
         case "pause":
           if (media != null && status == "playing") { media.Pause(); status = "paused"; }
           break;
+        case "effect": StartEffect(name); break;
+        case "effect_stop": StopEffect(); break;
         case "stop": Stop(); message = ""; break;
         case "next": case "previous":
           string target = Neighbour(action == "next" ? 1 : -1, true);
@@ -257,9 +301,10 @@ class Player {
           break;
         case "mode": SetMode((string)c["mode"]); File.WriteAllText(modeFile, mode); break;
         case "delete":
-          string path = Inside(name);
-          if (!File.Exists(path)) throw new UserError("歌曲文件不存在");
-          if (name == track) { Stop(); track = null; message = ""; }
+          string path = Inside(name, kind);
+          if (!File.Exists(path)) throw new UserError("文件不存在");
+          if (kind == "effect") { if (name == effect) StopEffect(); }
+          else if (name == track) { Stop(); track = null; message = ""; }
           for (int i = 0; ; i++) {
             try { FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); break; }
             catch (IOException) { if (i == 10) throw new UserError("文件正在使用，删除失败"); Thread.Sleep(100); }
@@ -271,10 +316,12 @@ class Player {
     }
   }
 
-  public string Inside(string name) {
+  public static string Kind(Json c) { object o; return c.TryGetValue("kind", out o) && (o as string) == "effect" ? "effect" : "music"; }
+
+  public string Inside(string name, string kind) {
     if (string.IsNullOrEmpty(name) || Path.GetFileName(name) != name || name.StartsWith(".")
-        || !Extensions.Contains(Path.GetExtension(name).ToLowerInvariant())) throw new UserError("歌曲文件名无效");
-    return Path.Combine(folder, name);
+        || !Extensions.Contains(Path.GetExtension(name).ToLowerInvariant())) throw new UserError("文件名无效");
+    return Path.Combine(kind == "effect" ? effectFolder : folder, name);
   }
 
   public void Added() { lock (gate) ListFiles(); }
@@ -319,8 +366,8 @@ static class Program {
   }
 
   static void Download(Json c) {
-    string target = player.Inside((string)c["track"]), part = target + "." + (string)c["upload_id"] + ".part";
-    if (File.Exists(target)) throw new UserError("已有同名歌曲");
+    string target = player.Inside((string)c["track"], Player.Kind(c)), part = target + "." + (string)c["upload_id"] + ".part";
+    if (File.Exists(target)) throw new UserError("已有同名文件");
     try {
       using (WebResponse response = Request("uploads/" + (string)c["upload_id"], 30000).GetResponse())
       using (Stream from = response.GetResponseStream())

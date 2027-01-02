@@ -15,7 +15,12 @@ $exe = Join-Path $InstallDir 'MusicAgent.exe'
 $secret = Join-Path $InstallDir 'token.txt'
 
 if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask $task }
-Get-Process MusicAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force -PassThru | Wait-Process -Timeout 10
+Get-Process MusicAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force -ErrorAction SilentlyContinue
+# A stopping process keeps its exe locked for a moment.
+for ($i = 0; (Test-Path $exe); $i++) {
+    try { [IO.File]::Open($exe, 'Open', 'ReadWrite', 'None').Close(); break }
+    catch { if ($i -ge 50) { throw "$exe is still in use" }; Start-Sleep -Milliseconds 200 }
+}
 New-Item -ItemType Directory -Force $InstallDir, $Folder | Out-Null
 & (Join-Path $PSScriptRoot 'build.ps1') -OutDir $InstallDir
 

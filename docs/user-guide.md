@@ -173,6 +173,7 @@ The 音乐 (Music) tab controls the venue amplifier. Songs live on the Windows P
 played by the agent in `bridge/windows_music_player/`; the platform only relays commands and stores no songs.
 
 - Play/pause, previous/next, seek, volume, four play modes, search, upload and delete. Uploads accept MP3, WAV, FLAC, M4A, WMA and AAC up to 200 MB each; deleted songs go to that PC's recycle bin.
+- Sound effects are separate from music: they live in the `音效` subfolder of the music folder and play over the music without interrupting it or joining its queue. One effect plays at a time; click it again to stop.
 - The agent connects out to the platform, so the amplifier PC needs no open port. If the platform goes offline, the current song keeps playing. If the agent is offline, commands are refused and never delivered later.
 - Audio only goes to the named Bluetooth device. Losing Bluetooth pauses playback instead of switching to the PC speakers; press play after it reconnects.
 - The volume slider sets that Bluetooth device's Windows volume, which is rounded to Bluetooth steps and may differ by 1%. The amplifier's own knob still applies.

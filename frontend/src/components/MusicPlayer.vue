@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref} from 'vue'
-import {ArrowRightToLine,BluetoothOff,LoaderCircle,Music2,Pause,Play,Repeat,Repeat1,Search,Shuffle,SkipBack,SkipForward,Trash2,TriangleAlert,Upload,Volume1,Volume2} from 'lucide-vue-next'
+import {ArrowRightToLine,BluetoothOff,LoaderCircle,Music2,Pause,Play,Repeat,Repeat1,Search,Shuffle,SkipBack,SkipForward,Square,Trash2,TriangleAlert,Upload,Volume1,Volume2} from 'lucide-vue-next'
 import Modal from './Modal.vue'
 import {api,apiBase} from '../api'
 
+type Kind='music'|'effect'
 type Mode='order'|'loop'|'one'|'shuffle'
 type Track={name:string;size:number;duration:number|null}
-type PlayerState={device:string;device_connected:boolean;status:'playing'|'paused'|'stopped';track:string|null;position:number;duration:number;volume:number|null;mode:Mode;message:string;tracks:Track[]}
+type PlayerState={device:string;device_connected:boolean;status:'playing'|'paused'|'stopped';track:string|null;position:number;duration:number;volume:number|null;mode:Mode;message:string;tracks:Track[];effect:string|null;effects:Track[]}
 type MusicView={configured:boolean;online:boolean;last_seen_at:string|null;state:PlayerState|null}
 
 const AUDIO=['.mp3','.wav','.flac','.m4a','.wma','.aac'],MAX_MB=200
@@ -15,7 +16,7 @@ const MODES:{id:Mode;label:string;icon:typeof Repeat}[]=[
   {id:'shuffle',label:'随机播放',icon:Shuffle},{id:'order',label:'顺序播放，放完停止',icon:ArrowRightToLine},
 ]
 const view=ref<MusicView|null>(null),loadError=ref(''),actionError=ref(''),busy=ref(''),query=ref('')
-const removing=ref<Track|null>(null),picker=ref<HTMLInputElement>()
+const removing=ref<{track:Track;kind:Kind}|null>(null),picker=ref<HTMLInputElement>(),uploadKind=ref<Kind>('music')
 const upload=ref<{name:string;percent:number;index:number;total:number}|null>(null)
 // 拖动滑块期间显示本地值，松手后才以播放端状态为准。
 const seekDraft=ref<number|null>(null),volumeDraft=ref<number|null>(null)
@@ -26,6 +27,7 @@ const online=computed(()=>!loadError.value&&!!view.value?.online)
 const ready=computed(()=>online.value&&!!state.value?.device_connected)
 const playing=computed(()=>online.value&&state.value?.status==='playing')
 const tracks=computed(()=>state.value?.tracks??[])
+const effects=computed(()=>state.value?.effects??[])
 const shown=computed(()=>{const key=query.value.trim().toLowerCase();return tracks.value.filter(item=>item.name.toLowerCase().includes(key))})
 const mode=computed(()=>MODES.find(item=>item.id===state.value?.mode)??MODES[0])
 const length=computed(()=>state.value?.duration??0)
@@ -77,6 +79,8 @@ function pick(track:Track){
   if(state.value?.track===track.name&&state.value.status!=='stopped')toggle()
   else void send('play',{track:track.name})
 }
+function playEffect(track:Track){void send(state.value?.effect===track.name?'effect_stop':'effect',state.value?.effect===track.name?{}:{track:track.name})}
+function choose(kind:Kind){uploadKind.value=kind;picker.value?.click()}
 function nextMode(){const index=MODES.indexOf(mode.value);void send('mode',{mode:MODES[(index+1)%MODES.length].id})}
 async function seek(){if(seekDraft.value===null)return;await send('seek',{position:seekDraft.value});seekDraft.value=null}
 async function setVolume(){
@@ -86,13 +90,13 @@ async function setVolume(){
   if(volumeDraft.value===value)volumeDraft.value=null
 }
 async function remove(){
-  const track=removing.value
-  if(track&&await request('delete',()=>api<MusicView>(`/music/tracks/${encodeURIComponent(track.name)}`,{method:'DELETE'})))removing.value=null
+  const item=removing.value
+  if(item&&await request('delete',()=>api<MusicView>(`/music/tracks/${encodeURIComponent(item.track.name)}?kind=${item.kind}`,{method:'DELETE'})))removing.value=null
 }
-function put(file:File,report:(percent:number)=>void){
+function put(file:File,kind:Kind,report:(percent:number)=>void){
   return new Promise<MusicView>((resolve,reject)=>{
     const xhr=new XMLHttpRequest()
-    xhr.open('POST',`${apiBase()}/api/v1/music/tracks?name=${encodeURIComponent(file.name)}`)
+    xhr.open('POST',`${apiBase()}/api/v1/music/tracks?kind=${kind}&name=${encodeURIComponent(file.name)}`)
     xhr.setRequestHeader('Content-Type','application/octet-stream')
     xhr.upload.onprogress=event=>{if(event.lengthComputable)report(Math.round(event.loaded/event.total*100))}
     xhr.onerror=()=>reject(new Error('上传中断，请检查网络后重试'))
@@ -106,19 +110,19 @@ function put(file:File,report:(percent:number)=>void){
   })
 }
 async function uploadFiles(event:Event){
-  const input=event.target as HTMLInputElement,files=[...(input.files??[])],failed:string[]=[]
+  const input=event.target as HTMLInputElement,files=[...(input.files??[])],kind=uploadKind.value,failed:string[]=[]
   input.value='';actionError.value=''
   for(const [index,file] of files.entries()){
     upload.value={name:file.name,percent:0,index:index+1,total:files.length}
     try{
       if(!AUDIO.some(ext=>file.name.toLowerCase().endsWith(ext)))throw new Error('不支持的文件格式')
       if(file.size>MAX_MB*1048576)throw new Error(`超过 ${MAX_MB} MB`)
-      const next=await put(file,percent=>{if(upload.value)upload.value.percent=percent})
+      const next=await put(file,kind,percent=>{if(upload.value)upload.value.percent=percent})
       sequence++;accept(next)
     }catch(e){failed.push(`${file.name}：${(e as Error).message}`)}
   }
   upload.value=null
-  if(failed.length)actionError.value=`有 ${failed.length} 首没有上传成功。${failed.join('；')}`
+  if(failed.length)actionError.value=`有 ${failed.length} 个文件没有上传成功。${failed.join('；')}`
 }
 
 let poll:ReturnType<typeof setInterval>,tick:ReturnType<typeof setInterval>
@@ -156,15 +160,30 @@ onUnmounted(()=>{clearInterval(poll);clearInterval(tick)})
       <p v-if="notice" class="notice" :class="{bad:!!actionError||!!loadError}" role="status"><TriangleAlert v-if="actionError||loadError" :size="17"/><BluetoothOff v-else :size="17"/><span>{{notice}}</span></p>
     </section>
 
+    <input ref="picker" type="file" multiple hidden :accept="AUDIO.join(',')" @change="uploadFiles"/>
+    <div v-if="upload" class="uploading" role="status"><LoaderCircle :size="17" class="spinning"/><span class="upload-name">{{upload.name}}</span><span>{{upload.percent<100?upload.percent+'%':'正在传到功放电脑'}}<template v-if="upload.total>1">（{{upload.index}}/{{upload.total}}）</template></span></div>
+
+    <section class="effects" aria-labelledby="effects-title">
+      <div class="section-toolbar">
+        <div class="section-title"><h2 id="effects-title">音效</h2><span class="section-count">{{effects.length}}</span><span class="hint">和音乐同时播放，不参与循环</span></div>
+        <div class="list-tools"><button class="button secondary" :disabled="!online||!!upload" @click="choose('effect')"><Upload :size="17"/>上传音效</button></div>
+      </div>
+      <ul v-if="effects.length" class="effect-grid">
+        <li v-for="item in effects" :key="item.name" :class="{live:item.name===state?.effect}">
+          <button class="effect" :disabled="!ready||!!busy" :aria-label="`${item.name===state?.effect?'停止':'播放'}音效 ${title(item.name)}`" @click="playEffect(item)"><Square v-if="item.name===state?.effect" :size="17"/><Play v-else :size="17"/><span class="name">{{title(item.name)}}</span><span class="length">{{time(item.duration)}}</span></button>
+          <button class="icon-button" :disabled="!online||!!busy" :aria-label="`删除音效 ${title(item.name)}`" @click="actionError='';removing={track:item,kind:'effect'}"><Trash2 :size="17"/></button>
+        </li>
+      </ul>
+      <p v-else class="no-effects">{{online?'还没有音效，可以上传掌声、欢呼等短音频。':'功放电脑连接后，这里会显示音效。'}}</p>
+    </section>
+
     <div class="section-toolbar">
-      <div class="section-title"><h2>歌曲列表</h2><span class="section-count">{{tracks.length}}</span></div>
+      <div class="section-title"><h2>音乐</h2><span class="section-count">{{tracks.length}}</span></div>
       <div class="list-tools">
         <label v-if="tracks.length" class="search-box"><Search :size="17"/><input v-model="query" placeholder="搜索歌曲" aria-label="搜索歌曲"/></label>
-        <button class="button primary" :disabled="!online||!!upload" @click="picker?.click()"><Upload :size="17"/>上传歌曲</button>
-        <input ref="picker" type="file" multiple hidden :accept="AUDIO.join(',')" @change="uploadFiles"/>
+        <button class="button primary" :disabled="!online||!!upload" @click="choose('music')"><Upload :size="17"/>上传歌曲</button>
       </div>
     </div>
-    <div v-if="upload" class="uploading" role="status"><LoaderCircle :size="17" class="spinning"/><span class="upload-name">{{upload.name}}</span><span>{{upload.percent<100?upload.percent+'%':'正在传到功放电脑'}}<template v-if="upload.total>1">（{{upload.index}}/{{upload.total}}）</template></span></div>
 
     <ol v-if="shown.length" class="tracks">
       <li v-for="(track,index) in shown" :key="track.name" :class="{current:track.name===state?.track}">
@@ -172,13 +191,13 @@ onUnmounted(()=>{clearInterval(poll);clearInterval(tick)})
           <span class="index"><Pause v-if="track.name===state?.track&&playing" :size="17"/><Play v-else-if="track.name===state?.track" :size="17"/><template v-else>{{index+1}}</template></span>
           <span class="name">{{title(track.name)}}</span><span class="size">{{megabytes(track.size)}}</span><span class="length">{{time(track.duration)}}</span>
         </button>
-        <button class="icon-button" :disabled="!online||!!busy" :aria-label="`删除 ${title(track.name)}`" @click="actionError='';removing=track"><Trash2 :size="17"/></button>
+        <button class="icon-button" :disabled="!online||!!busy" :aria-label="`删除 ${title(track.name)}`" @click="actionError='';removing={track,kind:'music'}"><Trash2 :size="17"/></button>
       </li>
     </ol>
     <div v-else class="empty-state"><Music2 :size="30" stroke-width="1.5"/><h3>{{query.trim()?'没有找到这首歌':'还没有歌曲'}}</h3><p>{{query.trim()?'换个关键词试试。':online?'上传歌曲，或直接把文件放进功放电脑的音乐文件夹。':'功放电脑连接后，这里会显示它的歌曲。'}}</p></div>
 
-    <Modal v-if="removing" title="删除歌曲" @close="removing=null">
-      <p class="confirm-text">确定删除「{{title(removing.name)}}」吗？文件会移到功放电脑的回收站。<template v-if="removing.name===state?.track&&playing">这首歌正在播放，删除后会停止。</template></p>
+    <Modal v-if="removing" :title="removing.kind==='effect'?'删除音效':'删除歌曲'" @close="removing=null">
+      <p class="confirm-text">确定删除「{{title(removing.track.name)}}」吗？文件会移到功放电脑的回收站。<template v-if="removing.kind==='music'&&removing.track.name===state?.track&&playing">这首歌正在播放，删除后会停止。</template></p>
       <p v-if="actionError" class="notice bad" role="alert"><TriangleAlert :size="17"/><span>{{actionError}}</span></p>
       <div class="confirm-actions"><button class="button secondary" @click="removing=null">取消</button><button class="button delete" :disabled="busy==='delete'" @click="remove"><Trash2 :size="16"/>删除</button></div>
     </Modal>
@@ -226,6 +245,17 @@ input[type=range]:disabled{cursor:default;opacity:.45}
 .list-tools .button{font-size:13px}
 .uploading{display:flex;align-items:center;gap:10px;padding:12px 15px;margin-bottom:12px;border-radius:10px;background:#eaf3fb;color:#2b5f8c;font-size:13px}
 .upload-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.effects{margin-bottom:32px}
+.hint{font-size:13px;color:#667985}
+.no-effects{font-size:13px;color:#667985;padding:16px 18px;background:#fff;border:1px solid var(--border);border-radius:12px}
+.effect-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.effect-grid li{display:flex;align-items:center;min-width:0;padding-right:6px;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.effect-grid li.live{background:#2387e8;border-color:#2387e8;color:#fff}
+.effect{flex:1;min-width:0;min-height:56px;display:flex;align-items:center;gap:11px;padding:0 6px 0 16px;text-align:left;font-size:14px}
+.effect:disabled{cursor:default;opacity:.7}.effect:focus-visible{outline-offset:-3px}
+.effect svg{flex-shrink:0}.effect-grid li:not(.live) .effect svg{color:#2387e8}
+.effect-grid li:not(.live):hover{border-color:#a9cdee}
+.effect-grid .icon-button{width:40px;height:44px;color:#748690}.live .length,.live .icon-button{color:#fff!important}
 .tracks{list-style:none;margin:0;padding:0;background:#fff;border:1px solid var(--border);border-radius:14px;overflow:hidden}
 .tracks li{display:flex;align-items:center;padding-right:10px;border-top:1px solid #f0f4f6}
 .tracks li:first-child{border-top:0}

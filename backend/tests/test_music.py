@@ -16,6 +16,7 @@ def state(**changes):
         'version': '1', 'device': 'SH-7600', 'device_connected': True, 'status': 'stopped',
         'volume': 20, 'mode': 'loop',
         'tracks': [{'name': '1.mp3', 'size': 10, 'duration': 3.5}, {'name': '夜 曲.mp3', 'size': 20}],
+        'effects': [{'name': '掌声.mp3', 'size': 5, 'duration': 2}],
     }
     return {**base, **changes}
 
@@ -142,7 +143,7 @@ def test_unanswered_command_is_dropped(client):
 
 @pytest.mark.parametrize('body', [
     {'action': 'volume'}, {'action': 'volume', 'volume': 101}, {'action': 'seek'},
-    {'action': 'mode', 'mode': 'x'}, {'action': 'delete'},
+    {'action': 'mode', 'mode': 'x'}, {'action': 'delete'}, {'action': 'effect'},
 ])
 def test_invalid_commands(client, body):
     assert command(client, **body).status_code == 422
@@ -184,3 +185,27 @@ def test_upload_limits(client, agent, monkeypatch):
 def test_delete(client, agent):
     assert client.delete('/api/v1/music/tracks/夜 曲.mp3').status_code == 200
     assert agent.seen[0]['action'] == 'delete'
+
+
+def test_effects_are_separate_from_music(client, agent):
+    assert command(client, action='effect', track='掌声.mp3').status_code == 200
+    assert command(client, action='effect_stop').status_code == 200
+    assert command(client, action='effect', track='1.mp3').status_code == 404
+    assert command(client, action='play', track='掌声.mp3').status_code == 404
+    assert client.delete('/api/v1/music/tracks/掌声.mp3').status_code == 404
+    assert client.delete('/api/v1/music/tracks/掌声.mp3?kind=effect').status_code == 200
+    for name, kind, status in (('1.mp3', 'effect', 201), ('掌声.mp3', 'effect', 409),
+                               ('掌声.mp3', 'music', 201), ('x.mp3', 'other', 422)):
+        response = client.post(
+            '/api/v1/music/tracks', params={'name': name, 'kind': kind}, content=b'x')
+        assert response.status_code == status
+    assert [(c['action'], c.get('kind')) for c in agent.seen] == [
+        ('effect', None), ('effect_stop', None), ('delete', 'effect'),
+        ('download', 'effect'), ('download', 'music')]
+
+
+def test_agent_without_effects_still_syncs(client):
+    old = {key: value for key, value in state().items() if key != 'effects'}
+    response = client.post('/api/v1/music/agent/sync', headers=HEADERS, json={'state': old})
+    assert response.status_code == 200
+    assert client.get('/api/v1/music').json()['state']['effects'] == []

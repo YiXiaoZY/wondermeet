@@ -4,11 +4,11 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
-from .service import MAX_UPLOAD_BYTES, UPLOAD_SECONDS, AgentSync, MusicError, MusicService, PlayMode
+from .service import MAX_UPLOAD_BYTES, UPLOAD_SECONDS, AgentSync, Kind, MusicError, MusicService, PlayMode
 
 
 class MusicCommand(BaseModel):
-    action: Literal['play', 'pause', 'stop', 'next', 'previous', 'seek', 'volume', 'mode']
+    action: Literal['play', 'pause', 'stop', 'next', 'previous', 'seek', 'volume', 'mode', 'effect', 'effect_stop']
     track: str | None = Field(default=None, max_length=255)
     position: float | None = Field(default=None, ge=0, le=86400)
     volume: int | None = Field(default=None, ge=0, le=100)
@@ -16,7 +16,7 @@ class MusicCommand(BaseModel):
 
     @model_validator(mode='after')
     def required_value(self):
-        needed = {'seek': 'position', 'volume': 'volume', 'mode': 'mode'}.get(self.action)
+        needed = {'seek': 'position', 'volume': 'volume', 'mode': 'mode', 'effect': 'track'}.get(self.action)
         if needed and getattr(self, needed) is None:
             raise ValueError(f'{self.action} 缺少 {needed}')
         return self
@@ -42,6 +42,8 @@ def music_router(music: MusicService):
         try:
             if body.action == 'play' and body.track is not None:
                 fields['track'] = music.require_track(body.track)
+            elif body.action == 'effect':
+                fields['track'] = music.require_track(body.track, 'effect')
             elif body.action in ('seek', 'volume', 'mode'):
                 key = 'position' if body.action == 'seek' else body.action
                 fields[key] = getattr(body, key)
@@ -50,20 +52,21 @@ def music_router(music: MusicService):
             raise fail(exc) from exc
 
     @router.post('/tracks', status_code=201)
-    async def upload(request: Request, name: str = Query(max_length=255)):
+    async def upload(request: Request, name: str = Query(max_length=255), kind: Kind = 'music'):
         path, size, chunks = None, 0, request.stream()
         try:
-            name, upload_id, path = music.prepare_upload(name)
+            name, upload_id, path = music.prepare_upload(name, kind)
             with path.open('wb') as target:
                 async for chunk in chunks:
                     size += len(chunk)
                     if size > MAX_UPLOAD_BYTES:
-                        raise MusicError(413, '单首歌曲不能超过 200 MB')
+                        raise MusicError(413, '单个文件不能超过 200 MB')
                     target.write(chunk)
             if not size:
                 raise MusicError(400, '文件是空的')
             return await music.execute(
-                'download', timeout=UPLOAD_SECONDS, track=name, upload_id=upload_id, size=size
+                'download', timeout=UPLOAD_SECONDS, track=name, kind=kind,
+                upload_id=upload_id, size=size,
             )
         except MusicError as exc:
             # Answering with unread data resets the connection and hides the reason.
@@ -77,9 +80,9 @@ def music_router(music: MusicService):
                 path.unlink(missing_ok=True)
 
     @router.delete('/tracks/{name}')
-    async def remove(name: str):
+    async def remove(name: str, kind: Kind = 'music'):
         try:
-            return await music.execute('delete', track=music.require_track(name))
+            return await music.execute('delete', track=music.require_track(name, kind), kind=kind)
         except MusicError as exc:
             raise fail(exc) from exc
 
