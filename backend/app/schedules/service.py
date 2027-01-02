@@ -13,6 +13,11 @@ Safety rules:
 * stopping a task publishes ``stop`` and disables the row;
 * a completed task also publishes ``stop`` — the sequence may end in "walk" and
   must not leave the robot moving after the operator looks away.
+
+Concurrency rule: the switch in SQLite and ``runtimes`` change together under
+``self.lock``. A finished runtime stays registered and blocks the scheduler until
+an explicit start or edit removes it, so one switch-on can never run twice, even
+if persisting the result fails.
 """
 
 from __future__ import annotations
@@ -69,6 +74,7 @@ class ScheduleRuntime:
     finished_at: float | None = None
     cycle_started_at: float | None = None
     finished: bool = False
+    persisted: bool = True
     commanded: bool = False
     stop_event: threading.Event = field(default_factory=threading.Event)
     logs: deque = field(default_factory=lambda: deque(maxlen=MAX_LOGS))
@@ -134,14 +140,13 @@ class ScheduleService:
                 logger.exception('Scheduled task tick failed')
 
     def _tick(self):
+        self._retry_persist()
         if not self._channel_ready():
             # A task switched on while the broker is down stays pending; it does
             # not burn an attempt. The switch remains on until the broker returns.
             return
         for row in self.store.enabled():
-            if self._active(row['id']):
-                continue
-            self._launch(row)
+            self._launch(row['id'])
 
     def _channel_ready(self) -> bool:
         return bool(self.control.available and self.control.channel_connected)
@@ -239,66 +244,78 @@ class ScheduleService:
         return self._view(row, detail=True)
 
     def update(self, schedule_id: str, data: ScheduleCreate) -> dict:
-        existing = self._require(schedule_id)
-        if self._active(schedule_id):
-            raise ScheduleError(409, '任务正在运行，请先停止再编辑')
-        record = self._normalize(data)
-        record.update(
-            id=schedule_id,
-            created_at=existing['created_at'],
-            updated_at=now(),
-        )
-        self.store.replace(schedule_id, record)
         with self.lock:
+            existing = self._require(schedule_id)
+            if self._active(schedule_id):
+                raise ScheduleError(409, '任务正在运行，请先停止再编辑')
+            record = self._normalize(data)
+            record.update(
+                id=schedule_id,
+                created_at=existing['created_at'],
+                updated_at=now(),
+            )
+            self.store.replace(schedule_id, record)
             self.runtimes.pop(schedule_id, None)
         return self._view(self._require(schedule_id), detail=True)
 
     def start_now(self, schedule_id: str) -> dict:
-        row = self._require(schedule_id)
-        if self._active(schedule_id):
-            raise ScheduleError(409, '任务已经在运行')
-        # The switch is the intent; if the control channel is down, leave the
-        # task enabled and let the scheduler launch it once the channel is back.
-        self.store.set_enabled(schedule_id, True, updated_at=now())
-        if self._channel_ready():
-            self._launch(row)
+        with self.lock:
+            self._require(schedule_id)
+            if self._active(schedule_id):
+                raise ScheduleError(409, '任务已经在运行')
+            # The switch is the intent; if the control channel is down, leave the
+            # task enabled and let the scheduler launch it once the channel is back.
+            self.store.set_enabled(schedule_id, True, updated_at=now())
+            self.runtimes.pop(schedule_id, None)
+            if self._channel_ready():
+                self._launch(schedule_id)
         return self._view(self._require(schedule_id), detail=True)
 
     def stop(self, schedule_id: str, operator: str | None = None) -> dict:
-        row = self._require(schedule_id)
-        with self.lock:
-            runtime = self.runtimes.get(schedule_id)
-        if runtime is not None and not runtime.finished:
-            runtime.stopping = True
+        self._require(schedule_id)
+        # Signal a live worker before taking the lock: a slow database write
+        # elsewhere must not delay stopping a real robot.
+        runtime = self.runtimes.get(schedule_id)
+        if runtime is not None:
             runtime.stop_event.set()
-            self._log(runtime, 'info', f'{operator or "操作员"} 请求停止任务')
-            # Disable immediately so the scheduler cannot relaunch it; the worker
-            # persists the final status when its current command returns.
-            self.store.set_enabled(schedule_id, False, updated_at=now())
-            return self._view(self._require(schedule_id), detail=True)
-        if runtime is not None and runtime.finished:
-            return self._view(row, detail=True)
-        self.store.disable(
-            schedule_id, last_status='stopped', last_message='已停用，尚未执行',
-            updated_at=now(),
-        )
+        with self.lock:
+            row = self._require(schedule_id)
+            runtime = self.runtimes.get(schedule_id)
+            if runtime is None:
+                self.store.disable(
+                    schedule_id, last_status='stopped', last_message='已停用，尚未执行',
+                    updated_at=now(),
+                )
+            elif not runtime.finished:
+                runtime.stopping = True
+                runtime.stop_event.set()
+                self._log(runtime, 'info', f'{operator or "操作员"} 请求停止任务')
+                # The worker persists the final status when its current command
+                # returns.
+                self.store.set_enabled(schedule_id, False, updated_at=now())
+            elif row['enabled']:
+                # The run is over but its result could not be persisted.
+                self.store.set_enabled(schedule_id, False, updated_at=now())
         return self._view(self._require(schedule_id), detail=True)
 
     def delete(self, schedule_id: str):
         self._require(schedule_id)
-        with self.lock:
-            runtime = self.runtimes.get(schedule_id)
-        if runtime is not None and not runtime.finished:
-            runtime.stopping = True
-            runtime.stop_event.set()
-            deadline = time.monotonic() + 4
-            while time.monotonic() < deadline and not runtime.finished:
-                time.sleep(0.05)
-            if not runtime.finished:
+        deadline = time.monotonic() + 4
+        while True:
+            # Check and delete in one step, otherwise a run started in between
+            # would lose its row and could no longer be stopped. The lock is
+            # released while waiting because the worker needs it to finish.
+            with self.lock:
+                runtime = self.runtimes.get(schedule_id)
+                if runtime is None or runtime.finished:
+                    self.store.delete(schedule_id)
+                    self.runtimes.pop(schedule_id, None)
+                    return
+                runtime.stopping = True
+                runtime.stop_event.set()
+            if time.monotonic() >= deadline:
                 raise ScheduleError(409, '任务正在停止，请稍后再删除')
-        self.store.delete(schedule_id)
-        with self.lock:
-            self.runtimes.pop(schedule_id, None)
+            time.sleep(0.05)
 
     # -- validation --------------------------------------------------------
 
@@ -360,29 +377,30 @@ class ScheduleService:
 
     # -- execution ---------------------------------------------------------
 
-    def _launch(self, row: dict) -> ScheduleRuntime | None:
-        schedule_id = row['id']
-        current = self.store.get(schedule_id)
-        if current is None or not current['enabled']:
-            return None
+    def _launch(self, schedule_id: str) -> ScheduleRuntime | None:
         with self.lock:
             existing = self.runtimes.get(schedule_id)
-            if existing is not None and not existing.finished:
+            if existing is not None:
+                # Running, or finished and not explicitly started again.
                 return existing
+            # Read the switch under the lock: a caller's row may predate a stop.
+            current = self.store.get(schedule_id)
+            if current is None or not current['enabled']:
+                return None
             runtime = ScheduleRuntime(
                 schedule_id=schedule_id,
                 started_at=self.clock(),
                 total_cycles=int(current['repeat_count']),
             )
+            thread = threading.Thread(
+                target=self._execute, args=(current, runtime),
+                name=f'wondermeet-schedule-{schedule_id}', daemon=True,
+            )
+            runtime.thread = thread
             self.runtimes[schedule_id] = runtime
-        thread = threading.Thread(
-            target=self._execute, args=(current, runtime),
-            name=f'wondermeet-schedule-{schedule_id}', daemon=True,
-        )
-        runtime.thread = thread
-        self._log(runtime, 'info', '任务开始')
-        thread.start()
-        return runtime
+            self._log(runtime, 'info', '任务开始')
+            thread.start()
+            return runtime
 
     def _execute(self, row: dict, runtime: ScheduleRuntime):
         status = 'done'
@@ -529,27 +547,49 @@ class ScheduleService:
                 )
 
     def _finish(self, runtime: ScheduleRuntime, status: str, message: str):
-        runtime.status = status
-        runtime.finished = True
-        runtime.finished_at = self.clock()
-        runtime.stopping = False
-        runtime.error = message if status == 'failed' else None
-        runtime.message = message
-        self._log(
-            runtime,
-            'success' if status == 'done' else 'error' if status == 'failed' else 'info',
-            message,
-        )
+        # Turn the switch off before reporting the run as finished. Nobody may
+        # see "enabled and not running" for a run that has just completed.
+        persisted = False
         try:
-            self.store.mark_run(
-                runtime.schedule_id,
-                last_run_at=_iso(runtime.started_at),
-                last_status=status,
-                last_message=message[:300],
-                enabled=False,
-            )
+            self._persist_result(runtime, status, message)
+            persisted = True
         except Exception:
             logger.exception('Failed to persist schedule %s result', runtime.schedule_id)
+        with self.lock:
+            self._log(
+                runtime,
+                'success' if status == 'done' else 'error' if status == 'failed' else 'info',
+                message,
+            )
+            runtime.status = status
+            runtime.finished_at = self.clock()
+            runtime.stopping = False
+            runtime.error = message if status == 'failed' else None
+            runtime.message = message
+            runtime.persisted = persisted
+            runtime.finished = True
+
+    def _persist_result(self, runtime: ScheduleRuntime, status: str, message: str):
+        self.store.mark_run(
+            runtime.schedule_id,
+            last_run_at=_iso(runtime.started_at),
+            last_status=status,
+            last_message=message[:300],
+            enabled=False,
+        )
+
+    def _retry_persist(self):
+        """Retry failed results, so a restart does not find the switch still on."""
+        with self.lock:
+            for runtime in self.runtimes.values():
+                if not runtime.finished or runtime.persisted:
+                    continue
+                try:
+                    self._persist_result(runtime, runtime.status, runtime.message or '')
+                    runtime.persisted = True
+                except Exception:  # already logged with a traceback by _finish
+                    logger.debug('Schedule %s result still not persisted',
+                                 runtime.schedule_id)
 
     def _sleep(self, runtime: ScheduleRuntime, seconds: float,
                session_id: str | None, robot_id: str | None = None) -> bool:
@@ -600,14 +640,16 @@ class ScheduleService:
 
         with self.lock:
             runtime = self.runtimes.get(row['id'])
+            # One consistent snapshot; the worker may finish while we render.
+            finished = runtime is not None and runtime.finished
+            if runtime is not None:
+                status = 'stopping' if runtime.stopping and not finished else runtime.status
+            elif not row['enabled']:
+                status = row['last_status'] or 'disabled'
+            else:
+                # Switched on but waiting for the scheduler/control channel.
+                status = 'pending'
         estimated_cycle = self._estimate_cycle(row['steps'], row['loop_delay_seconds'])
-        if runtime is not None:
-            status = 'stopping' if runtime.stopping and not runtime.finished else runtime.status
-        elif not row['enabled']:
-            status = row['last_status'] or 'disabled'
-        else:
-            # Switched on but waiting for the scheduler/control channel.
-            status = 'pending'
 
         payload = {
             'id': row['id'],
@@ -632,7 +674,7 @@ class ScheduleService:
             'runtime': None,
             'logs': [],
         }
-        if runtime is not None and runtime.finished:
+        if finished:
             payload['enabled'] = False
             payload['last_status'] = runtime.status
             payload['last_message'] = runtime.message
