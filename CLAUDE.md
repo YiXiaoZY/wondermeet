@@ -2,7 +2,7 @@
 
 WonderMeet 是场馆机器人工作台：Vue 3 前端 + FastAPI/SQLite 后端，多品牌机器人通过各自的
 ROS 桥接节点把**只读**遥测签名后发到 MQTT，后端验签入库；控制功能另走独立 MQTT 控制话题和
-独立控制桥，不复用遥测桥。用户文档见 `README.zh-CN.md`（中文）和 `README.md`（英文），改动时两份同步，回复用户时用中文。
+独立控制桥，不复用遥测桥。项目首页是 `README.zh-CN.md`（中文）和 `README.md`（英文），详细使用与接入手册是 `docs/user-guide.zh-CN.md` 和 `docs/user-guide.md`，改动时中英文同步，回复用户时用中文。
 
 ## 目录
 
@@ -37,7 +37,7 @@ cd frontend; npm run build                            # 改前端后重建，再
 ```
 
 Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。Mosquitto 作为系统服务监听
-`0.0.0.0:1883`（本机 192.168.1.128）。`.env` 中 `WONDERMEET_MQTT_TRANSPORT=cpp_ros2` 只在 Linux 有效。
+`0.0.0.0:1883`。`.env` 中 `WONDERMEET_MQTT_TRANSPORT=cpp_ros2` 只在 Linux 有效。
 控制功能默认开启；需要关闭时在 `.env` 设置 `WONDERMEET_CONTROL_ENABLED=0` 并重启后端。
 
 ## MQTT 协议（所有品牌通用）
@@ -78,9 +78,9 @@ Windows 上没有 `python` 命令，一律用 `.venv-win\Scripts\python.exe`。M
 
 | 机器人 | 地址 / 用户 | 工作空间 | 密钥文件 |
 |---|---|---|---|
-| Booster K1 | `booster@192.168.1.126`（已配置免密 SSH） | `~/wondermeet_mqtt_ws` | `~/.config/wondermeet/booster_bridge_token` |
-| 宇树 G1 | `unitree@…`（见 README） | `~/wondermeet_mqtt_ws` | `~/.config/wondermeet/bridge_token` |
-| 未来动力 Vlai X1 | `vlai@192.168.1.140`（已配置免密 SSH） | `~/x_air/publish/modules` | `/etc/wondermeet/bridge.env` 或 `/root/.config/wondermeet/bridge_token` |
+| Booster K1 | `booster@<K1 地址>`（已配置免密 SSH） | `~/wondermeet_mqtt_ws` | `~/.config/wondermeet/booster_bridge_token` |
+| 宇树 G1 | `unitree@<G1 地址>`（诊断脚本读取 `G1_HOST`、`G1_PASSWORD`） | `~/wondermeet_mqtt_ws` | `~/.config/wondermeet/bridge_token` |
+| 未来动力 Vlai X1 | `vlai@<X1 地址>`（已配置免密 SSH） | `~/x_air/publish/modules` | `/etc/wondermeet/bridge.env` 或 `/root/.config/wondermeet/bridge_token` |
 
 K1 要点：ROS 2 Humble；消息包在 `/opt/booster/BoosterRos2Interface/install`（需 source）；DDS 必须用
 `FASTRTPS_DEFAULT_PROFILES_FILE=/opt/booster/BoosterRos2/fastdds_profile.xml`；状态话题发布端都是

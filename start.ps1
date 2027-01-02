@@ -179,7 +179,7 @@ $webrtcPort = if ($env:WONDERMEET_WEBRTC_PORT) { $env:WONDERMEET_WEBRTC_PORT } e
 if ($env:WONDERMEET_GO2RTC_BIN -eq '0') {
     Write-Host '场馆视频：已按 .env 关闭视频网关。'
 } elseif (-not (Test-Path $go2rtcBin)) {
-    Write-Host "场馆视频：未找到 $go2rtcBin，视频网关不启动（安装方法见 README「场馆监控视频」）。" -ForegroundColor Yellow
+    Write-Host "场馆视频：未找到 $go2rtcBin，视频网关不启动（安装方法见 docs/user-guide.zh-CN.md「场馆监控视频」）。" -ForegroundColor Yellow
 } elseif (-not $env:WONDERMEET_CAMERA_PASSWORD) {
     Write-Host '场馆视频：.env 未设置 WONDERMEET_CAMERA_PASSWORD，视频网关不启动。' -ForegroundColor Yellow
 } else {
